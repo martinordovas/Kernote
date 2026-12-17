@@ -432,6 +432,31 @@ async fn sync_rejects_invalid_mutations_without_aborting_the_batch() {
 }
 
 #[tokio::test]
+async fn large_sync_batches_up_to_the_body_limit_are_accepted() {
+    let server = TestServer::new().await;
+    let big_body = "x".repeat(5000);
+    let mutations: Vec<Value> = (0..430)
+        .map(|_| {
+            let id = Uuid::new_v4().to_string();
+            upsert_item(&id, None, json!({ "body": big_body }))
+        })
+        .collect();
+    let request = json!({ "since": 0, "mutations": mutations });
+    assert!(
+        request.to_string().len() > 2 * 1024 * 1024,
+        "test payload must exceed Axum's default 2 MiB limit"
+    );
+
+    let response = server.sync_push(0, mutations).await;
+    assert_eq!(response.results.len(), 430);
+    assert!(response
+        .results
+        .iter()
+        .all(|result| result.outcome == kernote_core::SyncOutcome::Applied));
+    assert_eq!(response.items.len(), 430);
+}
+
+#[tokio::test]
 async fn rule_crud_validation_and_sync_tombstone() {
     let server = TestServer::new().await;
 

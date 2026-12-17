@@ -90,7 +90,7 @@ Pull returns the **latest state** of every entity that has any change-log row af
 }
 ```
 
-The server validates `since >= 0` and `mutations.len() <= 500`, then runs the whole push + pull in **one SQLite transaction**. Validation of a mutation is per-item: invalid mutations return `rejected` while the rest of the batch applies.
+The server validates `since >= 0` and `mutations.len() <= 500`, then runs the whole push + pull in **one SQLite transaction**. Validation of a mutation is per-item: invalid mutations return `rejected` while the rest of the batch applies. `POST /api/sync` request bodies are capped at 16 MiB (`MAX_SYNC_REQUEST_BYTES`); larger requests are rejected with 413. The web client batches the outbox with `selectPushBatch` by both the 500-mutation cap and a soft ~1 MiB UTF-8 payload target so normal offline batches stay far below the hard server limit.
 
 The response contains all changed entities after `since` (the same as a pull), the new `cursor`, plus one `SyncResult` per pushed mutation:
 

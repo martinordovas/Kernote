@@ -8,8 +8,10 @@ pub mod rules;
 pub mod sync;
 pub mod system;
 
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use axum::Router;
+use kernote_core::MAX_SYNC_REQUEST_BYTES;
 
 use crate::error::AppError;
 use crate::AppState;
@@ -56,6 +58,11 @@ pub fn router() -> Router<AppState> {
             "/api/notifications/{id}",
             axum::routing::patch(notifications::update_notification),
         )
-        .route("/api/sync", get(sync::pull_sync).post(sync::push_sync))
+        .route(
+            "/api/sync",
+            get(sync::pull_sync)
+                .post(sync::push_sync)
+                .layer(DefaultBodyLimit::max(MAX_SYNC_REQUEST_BYTES)),
+        )
         .fallback(not_found)
 }

@@ -308,7 +308,9 @@ server {
     root ${APP_DIR}/current-web;
     index index.html;
 
-    client_max_body_size 16m;
+    # Slightly above the app's 16 MiB /api/sync limit so Axum can return a JSON
+    # 413 ApiError instead of Nginx's HTML error page for near-limit requests.
+    client_max_body_size 20m;
 
     location = /index.html {
         add_header Cache-Control "no-store";

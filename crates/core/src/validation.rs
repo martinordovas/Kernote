@@ -31,6 +31,9 @@ pub const MIN_DELAY_MINUTES: u32 = 1;
 pub const MAX_DELAY_MINUTES: u32 = 5 * 365 * 24 * 60;
 pub const MAX_SCHEDULE_MINUTES: u32 = 30 * 24 * 60;
 pub const MAX_SYNC_MUTATIONS: usize = 500;
+/// Maximum accepted `POST /api/sync` request body size (16 MiB). Clients
+/// batch outbox pushes well below this by mutation count and byte size.
+pub const MAX_SYNC_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 pub const MIN_PASSWORD_CHARS: usize = 8;
 pub const MAX_PASSWORD_CHARS: usize = 128;
 pub const MAX_USER_NAME_CHARS: usize = 80;

@@ -51,6 +51,7 @@ pub async fn pull_sync(
         (status = 200, description = "Mutation results plus incremental pull", body = SyncResponse),
         (status = 401, description = "Missing or invalid bearer token", body = kernote_core::ApiError),
         (status = 400, description = "Cursor is ahead of the server; resync from 0", body = kernote_core::ApiError),
+        (status = 413, description = "Request body exceeds the 16 MiB sync limit", body = kernote_core::ApiError),
         (status = 422, description = "Invalid request bounds", body = kernote_core::ApiError)
     )
 )]
