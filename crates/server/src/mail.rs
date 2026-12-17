@@ -138,7 +138,9 @@ impl Mailer {
         token: &str,
         expires_hours: i64,
     ) -> AppResult<()> {
-        let link = format!("{}/verify-email?token={token}", self.public_url);
+        // Token goes in the URL fragment: browsers never send fragments to
+        // servers, so it stays out of Nginx/proxy access logs and Referer.
+        let link = format!("{}/verify-email#token={token}", self.public_url);
         let greeting = match name.map(str::trim).filter(|name| !name.is_empty()) {
             Some(name) => format!("Hi {name},"),
             None => "Hi,".to_owned(),
@@ -444,6 +446,7 @@ mod tests {
         assert!(transcript.contains("RCPT TO:<user@example.com>\r\n"));
         assert!(transcript.contains("Subject: Confirm your Kernote account\r\n"));
         assert!(transcript.contains("Hi Ada,"));
-        assert!(transcript.contains("http://localhost:4300/verify-email?token=abc123"));
+        assert!(transcript.contains("http://localhost:4300/verify-email#token=abc123"));
+        assert!(!transcript.contains("verify-email?token="));
     }
 }

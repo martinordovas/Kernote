@@ -327,6 +327,15 @@ server {
         try_files \$uri =404;
     }
 
+    # Confirmation tokens are sent in the URL fragment (never reaches the
+    # server), but disable access logging for the verification route too so
+    # legacy query-string links are not written to nginx logs.
+    location = /verify-email {
+        access_log off;
+        add_header Cache-Control "no-store";
+        try_files \$uri /index.html;
+    }
+
     location /api/ {
         proxy_pass http://127.0.0.1:${BACKEND_PORT};
         proxy_http_version 1.1;

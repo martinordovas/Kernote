@@ -99,7 +99,7 @@ cargo run -p kernote-server
 
 - API: `http://127.0.0.1:8787`
 - OpenAPI document: `http://127.0.0.1:8787/api/openapi.json`
-- Mailpit inbox: `http://127.0.0.1:8026` — every account registration sends a “Confirm your Kernote account” email whose link opens `http://localhost:4300/verify-email?token=...`.
+- Mailpit inbox: `http://127.0.0.1:8026` — every account registration sends a “Confirm your Kernote account” email whose link opens `http://localhost:4300/verify-email#token=...` (the token stays in the URL fragment so it is never sent to servers or written to access logs).
 - Database: `./kernote.db` (SQLite, WAL mode; created and migrated automatically). Existing `kerno.db` files are picked up automatically when `kernote.db` does not exist yet.
 - Health check: `curl http://127.0.0.1:8787/api/health`
 

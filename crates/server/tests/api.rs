@@ -1637,7 +1637,7 @@ async fn registration_emails_confirmation_link_and_verifies_account() {
         .expect("confirmation email should be sent");
     assert_eq!(sent.subject, "Confirm your Kernote account");
     assert!(sent.body.contains("Hi Ada,"));
-    let link_marker = "http://localhost:4300/verify-email?token=";
+    let link_marker = "http://localhost:4300/verify-email#token=";
     let start = sent.body.find(link_marker).expect("verification link") + link_marker.len();
     let verification_token: String = sent.body[start..]
         .chars()
@@ -1790,7 +1790,7 @@ async fn registration_emails_confirmation_link_and_verifies_account() {
 }
 
 fn extract_verification_token(body: &str) -> String {
-    let marker = "http://localhost:4300/verify-email?token=";
+    let marker = "http://localhost:4300/verify-email#token=";
     let start = body.find(marker).expect("verification link") + marker.len();
     body[start..]
         .chars()
