@@ -225,6 +225,110 @@ describe('KernoteStore offline queue and sync application', () => {
     });
   });
 
+  it('keeps a newer local edit when an older in-flight push conflicts', async () => {
+    await store.applySync(syncResponse({ cursor: 1, items: [baseItem()] }), []);
+    store.replaceItem(ITEM_ID, { body: 'first edit' });
+    const pushed = store.outboxSnapshot();
+
+    store.replaceItem(ITEM_ID, { body: 'second edit' });
+    expect(store.outboxSnapshot()[0].token).not.toBe(pushed[0].token);
+
+    const authoritative = baseItem({ body: 'server edit', version: 2 });
+    await store.applySync(
+      syncResponse({
+        cursor: 2,
+        items: [authoritative],
+        results: [
+          {
+            mutation_index: 0,
+            entity: 'item',
+            id: ITEM_ID,
+            outcome: 'conflict',
+            version: 2,
+            error: 'version conflict',
+          },
+        ],
+      }),
+      pushed,
+    );
+
+    expect(store.outboxCount()).toBe(1);
+    expect(store.items()[0].body).toBe('second edit');
+    const pending = store.outboxSnapshot()[0];
+    expect(pending.baseVersion).toBe(2);
+    expect(pending.mutation).toMatchObject({
+      op: 'upsert_item',
+      base_version: 2,
+      item: { body: 'second edit' },
+    });
+  });
+
+  it('keeps a newer local edit when an older in-flight push is rejected', async () => {
+    await store.applySync(syncResponse({ cursor: 1, items: [baseItem()] }), []);
+    store.replaceItem(ITEM_ID, { body: 'first edit' });
+    const pushed = store.outboxSnapshot();
+    store.replaceItem(ITEM_ID, { body: 'second edit' });
+
+    await store.applySync(
+      syncResponse({
+        cursor: 2,
+        items: [baseItem({ body: 'server edit', version: 3 })],
+        results: [
+          {
+            mutation_index: 0,
+            entity: 'item',
+            id: ITEM_ID,
+            outcome: 'rejected',
+            version: null,
+            error: 'validation failed',
+          },
+        ],
+      }),
+      pushed,
+    );
+
+    expect(store.outboxCount()).toBe(1);
+    expect(store.items()[0].body).toBe('second edit');
+    const pending = store.outboxSnapshot()[0];
+    expect(pending.baseVersion).toBe(3);
+    expect(pending.mutation).toMatchObject({
+      op: 'upsert_item',
+      base_version: 3,
+      item: { body: 'second edit' },
+    });
+  });
+
+  it('keeps a newer local edit when an older conflict has no server entity', async () => {
+    await store.applySync(syncResponse({ cursor: 1, items: [baseItem()] }), []);
+    store.replaceItem(ITEM_ID, { body: 'first edit' });
+    const pushed = store.outboxSnapshot();
+    store.replaceItem(ITEM_ID, { body: 'second edit' });
+
+    await store.applySync(
+      syncResponse({
+        cursor: 0,
+        items: [],
+        results: [
+          {
+            mutation_index: 0,
+            entity: 'item',
+            id: ITEM_ID,
+            outcome: 'conflict',
+            version: null,
+            error: 'item does not exist on the server',
+          },
+        ],
+      }),
+      pushed,
+    );
+
+    expect(store.outboxCount()).toBe(1);
+    expect(store.items()[0].body).toBe('second edit');
+    const pending = store.outboxSnapshot()[0];
+    expect(pending.baseVersion).toBeNull();
+    expect(pending.mutation).toMatchObject({ op: 'upsert_item', base_version: null });
+  });
+
   it('compensates when a brand-new item is deleted while its create is in flight', async () => {
     const id = store.createItem({ body: 'ephemeral' })!;
     const pushed = store.outboxSnapshot();

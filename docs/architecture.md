@@ -206,9 +206,10 @@ Completion and label-added rules execute inside the direct write transaction (`u
    - `applied` + matching token → remove pending entry; response entity applies.
    - `applied` + token mismatch (edited during flight) → keep newer optimistic entity, rebase pending mutation's `base_version` to `result.version`, response entity is skipped.
    - `applied` + pending missing (new local entity hard-deleted during flight) → queue a compensating delete at `result.version`; response entity is skipped.
-   - `conflict`/`rejected` → drop pending entry; server state wins.
+   - `conflict`/`rejected` + same token (or notification) → drop pending entry; server state wins.
+   - `conflict`/`rejected` + newer token → keep the newer optimistic entity and pending entry, rebase `base_version`/mutation onto the authoritative server version (or `null` if the entity is absent), and push the newer edit on the next pass.
 3. Apply response arrays and `response.settings` unless an outbox entry remains for that entity key.
-4. For conflict/rejected results whose entity is absent from response arrays, delete the local entity (server does not have it; a settings rejection without authoritative settings clears the cached singleton).
+4. For conflict/rejected results whose entity is absent from response arrays, delete the local entity (server does not have it) unless a newer pending outbox entry is preserved for that entity; a settings rejection without authoritative settings clears the cached singleton.
 5. Diff old vs new maps, write only changed entries/deletes + outbox + meta (`cursor`, `last_synced_at`) in one IndexedDB readwrite transaction.
 6. Update signals; await IDB completion.
 

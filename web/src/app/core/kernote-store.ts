@@ -10,6 +10,7 @@ import type {
   RuleWrite,
   SyncMutation,
   SyncResponse,
+  SyncResult,
   ThemePreference,
   UserSettings,
   UserSettingsWrite,
@@ -690,10 +691,32 @@ export class KernoteStore {
             mutation: this.rebaseMutation(current.mutation, result.version ?? null),
           });
         }
-      } else {
-        // Conflicts and rejections are server-wins: discard local pending edits
-        // and let the authoritative entity below replace optimistic state.
+      } else if (
+        result.entity === NOTIFICATION ||
+        !current ||
+        current.token === pushedEntry.token
+      ) {
+        // Conflicts and rejections are server-wins unless a newer local edit was
+        // queued while this push was in flight (notifications have no versions).
         outbox.delete(pushedEntry.key);
+      } else {
+        // A newer local edit was queued while this push was in flight. Preserve
+        // it and rebase it onto the authoritative server version so the next
+        // sync can apply the newer intent instead of silently losing it.
+        const authoritativeVersion = this.authoritativeVersionFor(result, response);
+        if (authoritativeVersion !== null) {
+          outbox.set(pushedEntry.key, {
+            ...current,
+            baseVersion: authoritativeVersion,
+            mutation: this.rebaseMutation(current.mutation, authoritativeVersion),
+          });
+        } else {
+          outbox.set(pushedEntry.key, {
+            ...current,
+            baseVersion: null,
+            mutation: this.clearMutationBaseVersion(current.mutation),
+          });
+        }
       }
     }
 
@@ -724,6 +747,7 @@ export class KernoteStore {
     // not exist on the server (for example after a server database reset).
     for (const result of orderedResults) {
       if (result.outcome === 'applied') continue;
+      if (outbox.has(this.entityKey(result.entity, result.id))) continue;
       if (result.entity === ITEM && !serverItemIds.has(result.id)) {
         items.delete(result.id);
       } else if (result.entity === RULE && !serverRuleIds.has(result.id)) {
@@ -790,6 +814,33 @@ export class KernoteStore {
     this._lastSyncedAt.set(response.server_time);
 
     await writePromise;
+  }
+
+  private authoritativeVersionFor(result: SyncResult, response: SyncResponse): number | null {
+    if (result.version != null && result.version > 0) return result.version;
+    switch (result.entity) {
+      case ITEM:
+        return response.items.find((item) => item.id === result.id)?.version ?? null;
+      case RULE:
+        return response.rules.find((rule) => rule.id === result.id)?.version ?? null;
+      case SETTINGS:
+        return response.settings?.version ?? null;
+      default:
+        return null;
+    }
+  }
+
+  private clearMutationBaseVersion(mutation: SyncMutation): SyncMutation {
+    switch (mutation.op) {
+      case 'upsert_item':
+      case 'delete_item':
+      case 'upsert_rule':
+      case 'delete_rule':
+      case 'upsert_settings':
+        return { ...mutation, base_version: null };
+      default:
+        return mutation;
+    }
   }
 
   rebaseMutation(mutation: SyncMutation, version: number | null): SyncMutation {
