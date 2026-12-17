@@ -374,6 +374,8 @@
   "auth.errorEmailExists": "An account with this email already exists.",
   "auth.errorGeneric": "Something went wrong. Please try again.",
   "auth.errorSignOutPending": "{{count}} changes could not be synced yet. Try again before signing out.",
+  "auth.reauthNotice": "Your session expired. Sign in again as {{email}} to resume syncing. Your local changes are saved.",
+  "auth.errorPendingAccountMismatch": "This browser has saved changes from {{email}}. Sign in with that account to sync them.",
   "settings.sync.signInToSync": "Sign in to sync your notes and rules with your account.",
   "settings.appearance.accentLabel": "Accent color",
   "accent.emerald": "Emerald",

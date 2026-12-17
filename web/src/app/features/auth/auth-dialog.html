@@ -110,6 +110,14 @@
       </div>
     } @else {
       <div class="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-5">
+        @if (auth.reauthEmail(); as email) {
+          <p
+            role="status"
+            class="mb-3 rounded-2xl bg-secondary-container px-3.5 py-2.5 text-sm leading-relaxed text-on-secondary-container"
+          >
+            {{ i18n.t('auth.reauthNotice', { email }) }}
+          </p>
+        }
         <p class="text-sm leading-relaxed text-on-surface-variant">
           {{ i18n.t('auth.optionalHint') }}
         </p>

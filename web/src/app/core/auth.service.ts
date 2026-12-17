@@ -11,6 +11,50 @@ export type AuthMode = 'login' | 'register';
 
 const USER_CACHE_KEY = 'kernote.auth.user';
 const LEGACY_USER_CACHE_KEY = 'kerno.auth.user';
+const PENDING_REAUTH_KEY = 'kernote.auth.pending-reauth';
+
+interface PendingReauth {
+  id: string;
+  email: string;
+}
+
+/** Raised when preserved local data belongs to a different account. */
+export class AccountMismatchError extends Error {
+  constructor(readonly expectedEmail: string) {
+    super(`Local data belongs to ${expectedEmail}`);
+    this.name = 'AccountMismatchError';
+  }
+}
+
+function readPendingReauth(): PendingReauth | null {
+  try {
+    const raw = localStorage.getItem(PENDING_REAUTH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingReauth> | null;
+    if (parsed && typeof parsed.id === 'string' && typeof parsed.email === 'string') {
+      return { id: parsed.id, email: parsed.email };
+    }
+  } catch {
+    // Ignore corrupt/unavailable storage.
+  }
+  return null;
+}
+
+function writePendingReauth(user: UserPublic): void {
+  try {
+    localStorage.setItem(PENDING_REAUTH_KEY, JSON.stringify({ id: user.id, email: user.email }));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function clearPendingReauth(): void {
+  try {
+    localStorage.removeItem(PENDING_REAUTH_KEY);
+  } catch {
+    // Ignore storage failures.
+  }
+}
 
 function readCachedUser(hasToken: boolean): UserPublic | null {
   if (!hasToken) return null;
@@ -53,6 +97,9 @@ export class AuthService {
   readonly dialogOpen = this._dialogOpen.asReadonly();
   private readonly _dialogMode = signal<AuthMode>('login');
   readonly dialogMode = this._dialogMode.asReadonly();
+  private readonly _reauthEmail = signal<string | null>(readPendingReauth()?.email ?? null);
+  /** Email whose preserved local data is waiting for re-authentication. */
+  readonly reauthEmail = this._reauthEmail.asReadonly();
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -126,17 +173,32 @@ export class AuthService {
       // Local sign-out must still succeed if the server is unreachable.
     }
     this.clearSession();
+    clearPendingReauth();
+    this._reauthEmail.set(null);
     await this.store.resetForAnonymous();
   }
 
-  /** Called when the server rejects the token mid-session. */
+  /**
+   * Called when the server rejects the token mid-session. Keep the local cache
+   * and outbox so unsynced work survives; the user re-authenticates on top of
+   * the same store and sync resumes where it left off.
+   */
   async handleUnauthorized(): Promise<void> {
+    const previousUser = this._user();
     this.clearSession();
-    await this.store.resetForAnonymous();
+    if (previousUser) {
+      writePendingReauth(previousUser);
+      this._reauthEmail.set(previousUser.email);
+    }
     this.openDialog('login');
   }
 
   errorMessage(error: unknown): string {
+    if (error instanceof AccountMismatchError) {
+      return this.i18n.t('auth.errorPendingAccountMismatch', {
+        email: error.expectedEmail,
+      });
+    }
     if (error instanceof ApiRequestError) {
       if (error.status === 409 || error.code === 'conflict') {
         return this.i18n.t('auth.errorEmailExists');
@@ -160,11 +222,20 @@ export class AuthService {
   }
 
   private async completeSignIn(response: AuthResponse): Promise<void> {
-    // Local guest notes/rules/settings become part of the account on first sign-in.
-    await this.store.adoptLocalDataForAccount({
-      theme: this.theme.preference(),
-      accent: this.theme.accent(),
-    });
+    const pendingReauth = readPendingReauth();
+    if (pendingReauth && pendingReauth.id !== response.user.id) {
+      // Never upload the preserved data of one account into a different one.
+      throw new AccountMismatchError(pendingReauth.email);
+    }
+    if (!pendingReauth) {
+      // Local guest notes/rules/settings become part of the account on first sign-in.
+      await this.store.adoptLocalDataForAccount({
+        theme: this.theme.preference(),
+        accent: this.theme.accent(),
+      });
+    }
+    clearPendingReauth();
+    this._reauthEmail.set(null);
     this.api.setToken(response.token);
     this.saveUser(response.user);
   }
