@@ -9,6 +9,7 @@
   ![Rust](https://img.shields.io/badge/backend-Rust%20%2B%20SQLite-000000?logo=rust&logoColor=white)
   ![Angular](https://img.shields.io/badge/frontend-Angular%2022%20%2B%20Tailwind%204-DD0031?logo=angular&logoColor=white)
   ![PWA](https://img.shields.io/badge/web-offline--first%20PWA-006B52?logo=pwa&logoColor=white)
+  ![GTK4](https://img.shields.io/badge/desktop-GTK4%20%2B%20libadwaita%20Rust-006B52?logo=gnome&logoColor=white)
 
   [⚡ Quick start](#-quick-start) · [📖 Docs](docs/README.md) · [🧭 Wiki](https://github.com/martinordovas/Kernote/wiki) · [🔌 OpenAPI](openapi.json)
 </div>
@@ -18,7 +19,7 @@
 
 ## ✨ What is Kernote?
 
-Kernote blends the zero-friction capture of a Keep-style notebook with **real tasks, exact reminders and simple automation rules** in one unified item model. It is a Rust + SQLite API with a Material 3 Angular PWA, packaged as a single self-hosted stack.
+Kernote blends the zero-friction capture of a Keep-style notebook with **real tasks, exact reminders and simple automation rules** in one unified item model. It is a Rust + SQLite API with a Material 3 Angular PWA and a native GTK4 + libadwaita desktop client, packaged as a single self-hosted stack.
 
 | | | |
 | :--- | :--- | :--- |
@@ -40,6 +41,9 @@ cargo run -p kernote-server
 
 # 3. Web client (new terminal) → http://localhost:4300
 cd web && npm install && npm start
+
+# 4. Native desktop client (optional, needs GTK4 + libadwaita dev packages)
+cargo run -p kernote-desktop
 ```
 
 | Service | Default URL | Notes |
@@ -58,6 +62,7 @@ cd web && npm install && npm start
 | 🚢 **Deploy it** — preprod/production, Cloudflare Tunnel, Nginx, systemd | [`docs/deployment.md`](docs/deployment.md) |
 | 🤖 **CI/CD** — workflows, environments, secrets, branch flow | [`docs/ci-cd.md`](docs/ci-cd.md) |
 | 🧑‍💻 **Develop it** — commands, tests, contract workflow, VS Code | [`docs/development.md`](docs/development.md) |
+| 🖥️ **Use the desktop app** — GTK4/libadwaita client, offline store, sync | [`docs/desktop.md`](docs/desktop.md) |
 | 🏗️ **Understand internals** — modules, schema, sync protocol, rule DSL | [`docs/architecture.md`](docs/architecture.md) · [`docs/sync-and-rules.md`](docs/sync-and-rules.md) |
 
 ## 🗺️ Architecture at a glance
@@ -81,6 +86,6 @@ flowchart LR
 
 ## 📌 Project scope
 
-- **Included:** Rust workspace (`kernote-core`, `kernote-server`), SQLite schema/migrations, REST + incremental sync API, OpenAPI contract, scheduler/automation rules, Angular PWA with IndexedDB, tests, CI/CD and deployment tooling.
-- **Not yet:** native GTK/Android clients, password reset/OAuth, Web Push while the app is closed, external calendar sync, RRULE/cron expressions, attachments/images or undo history.
+- **Included:** Rust workspace (`kernote-core`, `kernote-server`, `kernote-desktop-core`, `kernote-desktop`), SQLite schema/migrations, REST + incremental sync API, OpenAPI contract, scheduler/automation rules, Angular PWA with IndexedDB, GTK4/libadwaita desktop client with local SQLite + outbox sync, tests, CI/CD and deployment tooling.
+- **Not yet:** Android client, password reset/OAuth, Web Push while the app is closed, native OS desktop notifications, external calendar sync, RRULE/cron expressions, attachments/images or undo history.
 - **Conventions:** all code, migrations, docs and skills are written in English. See [`AGENTS.md`](AGENTS.md) and [`.agents/skills/`](.agents/skills) for contributor/agent rules.

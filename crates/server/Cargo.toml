@@ -35,5 +35,6 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+kernote-desktop-core = { path = "../desktop-core" }
 tempfile = "3.23"
 tower.workspace = true

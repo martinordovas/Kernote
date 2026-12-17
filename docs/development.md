@@ -9,7 +9,9 @@
 Kernote/
 ├── crates/
 │   ├── core/                 # domain models, validation, pure rule engine
-│   └── server/               # Axum API, SQLite/sqlx, scheduler, mail, OpenAPI
+│   ├── server/               # Axum API, SQLite/sqlx, scheduler, mail, OpenAPI
+│   ├── desktop-core/         # headless desktop SQLite store, outbox, sync, HTTP client
+│   └── desktop/              # GTK4 + libadwaita native client
 ├── web/                      # Angular 22 + Tailwind 4 + IndexedDB PWA
 ├── docs/                     # guides, architecture, sync/rules, CI/CD
 ├── wiki/                     # GitHub Wiki source pages
@@ -31,13 +33,18 @@ Kernote/
 | `web/src/app/core/` | IndexedDB, optimistic store/outbox, sync, auth, i18n, theme |
 | `web/src/app/features/` | Notes/editor, Due, Labels, Rules, Notifications, Settings, Auth |
 | `web/src/app/ui/` | Custom select/date pickers, weekday picker, label colors, icons |
+| `crates/desktop-core/src/` | Local SQLite store/outbox, sync application, API/auth client, token storage |
+| `crates/desktop/src/` | libadwaita views, dialogs, theme CSS, background sync worker |
 
 ## ⚡ Fast commands
 
 ```bash
-cargo test --workspace                         # core + server tests (includes contract freshness)
+# Desktop builds need system GTK4/libadwaita headers:
+#   Debian/Ubuntu: sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libdbus-1-dev pkg-config
+cargo test --workspace                         # core + server + desktop-core tests (includes contract freshness)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
+cargo run -p kernote-desktop                   # native libadwaita client
 ./scripts/generate-contract.sh                 # regenerate openapi.json + web/src/app/core/api.types.ts
 
 cd web
@@ -77,7 +84,7 @@ Notes:
 
 | Suite | What it covers |
 | :--- | :--- |
-| `cargo test --workspace` | REST CRUD/validation, sync roundtrips/conflicts/tombstones/cursor resets, partial batch/malformed sync rejection, reminders, due/schedule rules, recurrence, auth/email verification/rate limiting, Argon2 concurrency, SMTP wire, WAL persistence, OpenAPI freshness |
+| `cargo test --workspace` | REST CRUD/validation, sync roundtrips/conflicts/tombstones/cursor resets, partial batch/malformed sync rejection, reminders, due/schedule rules, recurrence, auth/email verification/rate limiting, Argon2 concurrency, SMTP wire, WAL persistence, OpenAPI freshness, desktop local store/outbox/sync-conflict behavior and a real-server desktop client sync roundtrip |
 | `web` Vitest | Normalization/Unicode, IndexedDB store/outbox/applySync, auth session expiry, sync batching/retry classification, theme/i18n, browser notifications, pickers/verify token helper |
 | CI | Runs Rust fmt/clippy/tests + Web Prettier/contract check/tests/build on PRs and long-lived branches |
 

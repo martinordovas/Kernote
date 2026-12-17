@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Kernote">
+  <rect x="2" y="2" width="60" height="60" rx="17" fill="#00513C"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="16.25" fill="none" stroke="#9AF5D2" stroke-opacity="0.2" stroke-width="1.5"/>
+  <rect x="16" y="9" width="32" height="46" rx="6" fill="#F4F6F2"/>
+  <path d="M22 9h3v46h-3a6 6 0 0 1-6-6V15a6 6 0 0 1 6-6Z" fill="#9AF5D2"/>
+  <path d="M19 14h3M19 19.5h3M19 25h3M19 30.5h3" stroke="#00513C" stroke-opacity="0.48" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M31 21v22M34 32l8-10M35.5 31l7.5 11" stroke="#00513C" stroke-width="4.8" stroke-linecap="round" fill="none"/>
+</svg>

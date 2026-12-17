@@ -5,11 +5,12 @@ Kernote is a Rust + SQLite local backend with an Angular offline-first web clien
 ## Fast commands
 
 ```bash
-cargo test --workspace                         # core + server tests (includes contract freshness)
+cargo test --workspace                         # core + server + desktop-core tests (includes contract freshness)
 cargo clippy --workspace --all-targets -- -D warnings
 ./scripts/generate-contract.sh                 # regenerate openapi.json + web/src/app/core/api.types.ts
 docker compose up -d mailpit                   # local SMTP 1025 + inbox http://127.0.0.1:8026
 cargo run -p kernote-server                    # API on 127.0.0.1:8787, DB kernote.db
+cargo run -p kernote-desktop                   # native GTK4/libadwaita client (needs GTK deps; see docs/desktop.md)
 cd web && npm start                            # Angular dev server on 4300 with /api proxy
 cd web && npm test && npm run build            # vitest + production build
 ```
@@ -28,7 +29,9 @@ cd web && npm test && npm run build            # vitest + production build
 - `crates/server/migrations/`: embedded SQLx migrations (never edit an applied migration in production).
 - `web/src/app/core/`: generated API types (`api.types.ts`), IndexedDB, optimistic store/outbox, sync, optional accounts (`auth.service.ts`), i18n, theme/accent, browser notifications.
 - `web/src/app/features/`: Notes/Quick capture/Item card/Editor, Due, Labels, Rules, Notifications.
-- `docs/`: docs hub, getting started, configuration, development, deployment, architecture, sync/rules, and CI/CD reference; `wiki/` holds the GitHub Wiki source pages.
+- `crates/desktop-core/`: headless desktop SQLite store/outbox, sync application, auth/API client, token storage; mirrors web offline semantics.
+- `crates/desktop/`: native GTK4 + libadwaita client, theme CSS, dialogs, background service worker; resources under `crates/desktop/resources/`.
+- `docs/`: docs hub, getting started, configuration, development, desktop, deployment, architecture, sync/rules, and CI/CD reference; `wiki/` holds the GitHub Wiki source pages.
 - `.github/workflows/`: CI on `develop`/`main`/`release/**`, preprod/production SSH deploys, and tagged release packaging.
 
 ## Strict rules

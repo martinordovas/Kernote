@@ -22,10 +22,10 @@ flowchart LR
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` (`CI`) | Push to `develop`, `main`, `release/**`; pull requests targeting those branches; reusable via `workflow_call` | Rust: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace`. Web: `npm ci`, Prettier check, generated API contract check, Vitest, production build. |
+| `.github/workflows/ci.yml` (`CI`) | Push to `develop`, `main`, `release/**`; pull requests targeting those branches; reusable via `workflow_call` | Rust (with GTK4/libadwaita headers installed): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace` including desktop-core and server↔desktop sync tests. Web: `npm ci`, Prettier check, generated API contract check, Vitest, production build. |
 | `.github/workflows/deploy-preprod.yml` (`Deploy preprod`) | Successful `CI` push run on `release/**`; manual `workflow_dispatch` | SSHes to the preprod host and runs `scripts/deploy-preprod.sh --branch <release branch>`. |
 | `.github/workflows/deploy-production.yml` (`Deploy production`) | Successful `CI` push run on `main`; manual `workflow_dispatch` | SSHes to the production host and runs the configured production deploy script. Skipped until configured. |
-| `.github/workflows/release.yml` (`Release`) | Push tag `v*` | Runs CI, builds the Linux `kernote-server` release binary + production web bundle, uploads the tarball/sha256 artifact, and publishes a GitHub Release. |
+| `.github/workflows/release.yml` (`Release`) | Push tag `v*` | Runs CI, builds the Linux `kernote-server` + `kernote-desktop` release binaries and production web bundle, uploads the tarball/sha256 artifact, and publishes a GitHub Release. |
 
 `.github/dependabot.yml` opens weekly updates for Cargo, npm (`web/`), and
 GitHub Actions.

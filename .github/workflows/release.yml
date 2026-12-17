@@ -36,8 +36,16 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      - name: Install GTK4/libadwaita build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libdbus-1-dev pkg-config
+
       - name: Build server
         run: cargo build --release --locked -p kernote-server
+
+      - name: Build desktop
+        run: cargo build --release --locked -p kernote-desktop
 
       - name: Build web
         working-directory: web
@@ -51,6 +59,8 @@ jobs:
           BUNDLE="kernote-${VERSION}-linux-x86_64"
           mkdir -p "release/${BUNDLE}"
           cp target/release/kernote-server "release/${BUNDLE}/kernote-server"
+          cp target/release/kernote-desktop "release/${BUNDLE}/kernote-desktop"
+          cp -a crates/desktop/resources "release/${BUNDLE}/desktop-resources"
           cp -a web/dist/web/browser "release/${BUNDLE}/web"
           cp openapi.json "release/${BUNDLE}/openapi.json"
           tar -C release -czf "release/${BUNDLE}.tar.gz" "${BUNDLE}"

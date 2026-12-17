@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kernote
+GenericName=Notes, reminders & automations
+Comment=Offline-first notebook for quick notes, tasks, reminders, and automation rules
+Exec=kernote-desktop
+Icon=org.kernote.Kernote
+Terminal=false
+Categories=Office;Utility;
+Keywords=notes;todo;reminders;tasks;markdown;
+StartupNotify=true

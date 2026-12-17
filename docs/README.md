@@ -12,6 +12,7 @@
 | ⚙️ **Configuring** | Set environment variables, SMTP, auth limits, CORS, storage | [`configuration.md`](configuration.md) |
 | 🚢 **Deploying** | Set up preprod/production, Cloudflare Tunnel, Nginx, systemd | [`deployment.md`](deployment.md) · [`ci-cd.md`](ci-cd.md) |
 | 🧑‍💻 **Developing** | Run tests, regenerate the OpenAPI contract, debug in VS Code | [`development.md`](development.md) |
+| 🖥️ **Desktop app** | Build/use the native GTK4 + libadwaita client | [`desktop.md`](desktop.md) |
 | 🏗️ **Architecture** | Understand modules, SQLite schema, sync and frontend state | [`architecture.md`](architecture.md) |
 | 🔄 **Sync & rules** | Deep dive into sync protocol, conflicts, reminders and rule DSL | [`sync-and-rules.md`](sync-and-rules.md) |
 
@@ -52,7 +53,7 @@ flowchart TB
 | Area | Files |
 | :--- | :--- |
 | User guides (Wiki) | [`wiki/`](../wiki) in this repo · [GitHub Wiki](https://github.com/martinordovas/Kernote/wiki) |
-| Local setup & development | `getting-started.md`, `development.md`, [`web/README.md`](../web/README.md) |
+| Local setup & development | `getting-started.md`, `development.md`, `desktop.md`, [`web/README.md`](../web/README.md) |
 | Configuration & deployment | `configuration.md`, `deployment.md`, `ci-cd.md`, [`scripts/deploy-preprod.sh`](../scripts/deploy-preprod.sh) |
 | Technical reference | `architecture.md`, `sync-and-rules.md`, [`openapi.json`](../openapi.json) |
 | Agent/contributor rules | [`AGENTS.md`](../AGENTS.md), [`.agents/skills/`](../.agents/skills) |

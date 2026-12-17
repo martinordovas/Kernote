@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.kernote.Kernote</id>
+  <name>Kernote</name>
+  <summary>Offline-first notebook for notes, reminders, and automation rules</summary>
+  <description>
+    <p>Kernote is a fast, offline-first notebook for quick notes, exact reminders, tasks, and simple automation rules.</p>
+    <p>It works locally without an account and can optionally sync notes, rules, notifications, and appearance settings across devices.</p>
+  </description>
+  <launchable type="desktop-id">org.kernote.Kernote.desktop</launchable>
+  <provides>
+    <binary>kernote-desktop</binary>
+  </provides>
+  <url type="homepage">https://github.com/martinordovas/Kernote</url>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.1.0" date="2026-12-17"/>
+  </releases>
+</component>
