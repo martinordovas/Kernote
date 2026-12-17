@@ -117,6 +117,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         ))
     };
 
+    let shutdown_pool = pool.clone();
     let listener = TcpListener::bind(&bind).await?;
     tracing::info!(address = %listener.local_addr()?, db = %db_path, scheduler_interval_secs = interval_secs, smtp = %format!("{smtp_host}:{smtp_port}"), "Kernote server listening");
     let result = axum::serve(listener, build_app(AppState { pool, mailer }))
@@ -125,7 +126,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     if let Some(handle) = scheduler {
         handle.abort();
+        let _ = handle.await;
     }
+    shutdown_pool.close().await;
     result?;
     Ok(())
 }
@@ -156,8 +159,54 @@ fn resolve_db_path() -> String {
 }
 
 async fn shutdown_signal() {
-    if let Err(error) = tokio::signal::ctrl_c().await {
-        tracing::error!(%error, "failed to listen for Ctrl+C");
+    let ctrl_c = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(%error, "failed to listen for Ctrl+C");
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sigterm) => {
+                sigterm.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "failed to listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => tracing::info!("SIGINT received, shutting down"),
+        () = terminate => tracing::info!("SIGTERM received, shutting down"),
     }
-    tracing::info!("shutdown signal received");
+}
+
+#[cfg(all(test, unix))]
+mod shutdown_tests {
+    use super::shutdown_signal;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn shutdown_signal_resolves_on_sigterm() {
+        let handle = tokio::spawn(shutdown_signal());
+        // Yield once so the signal handler is registered before sending SIGTERM.
+        tokio::task::yield_now().await;
+
+        let status = std::process::Command::new("kill")
+            .args(["-TERM", &std::process::id().to_string()])
+            .status()
+            .expect("invoke kill -TERM");
+        assert!(status.success());
+
+        tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .expect("shutdown_signal should resolve promptly on SIGTERM")
+            .expect("shutdown_signal task panicked");
+    }
 }
