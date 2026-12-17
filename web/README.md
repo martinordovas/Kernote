@@ -1,6 +1,6 @@
 # Kernote web
 
-Angular 22 (standalone, zoneless, signals) + Tailwind CSS 4 + IndexedDB offline-first client. See the root [`README.md`](../README.md) and [`docs/architecture.md`](../docs/architecture.md) for the full architecture.
+Angular 22 (standalone, zoneless, signals) + Tailwind CSS 4 + IndexedDB offline-first client. See the [documentation hub](../docs/README.md), [development guide](../docs/development.md), [`docs/architecture.md`](../docs/architecture.md), and the [Kernote Wiki](https://github.com/martinordovas/Kernote/wiki) for user guides.
 
 ## Commands
 

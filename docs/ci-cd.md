@@ -1,9 +1,22 @@
 # CI/CD
 
+> [!NOTE]
+> Part of the [documentation hub](README.md). For the step-by-step server setup see the [deployment guide](deployment.md).
+
 GitHub Actions runs validation on the long-lived branches, deploys preprod after
 successful release-branch CI, and packages tagged releases. Feature branches are
 not tested on push; open a pull request into `develop`, `main`, or `release/**`
 when you want the same checks before merging.
+
+```mermaid
+flowchart LR
+  F["feature/*"] -->|PR| D["develop"]
+  D -->|release branch| R["release/**"]
+  R -->|CI success| P["preprod deploy"]
+  R -->|merge| M["main"]
+  M -->|CI success| PROD["production deploy<br/>(when configured)"]
+  R -->|tag vX.Y.Z| REL["GitHub Release"]
+```
 
 ## Workflows
 

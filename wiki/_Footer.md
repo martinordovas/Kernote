@@ -1,0 +1,1 @@
+<small>Kernote · offline-first notes, tasks, reminders & automations · [Repository](https://github.com/martinordovas/Kernote) · [Docs](https://github.com/martinordovas/Kernote/tree/develop/docs) · [Issues](https://github.com/martinordovas/Kernote/issues)</small>

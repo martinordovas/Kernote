@@ -1,5 +1,8 @@
 # Kernote architecture
 
+> [!NOTE]
+> Part of the [documentation hub](README.md). For user guides see the [Kernote Wiki](https://github.com/martinordovas/Kernote/wiki).
+
 Kernote is a local-first system split into three layers:
 
 ```text
@@ -34,7 +37,8 @@ Kernote is a local-first system split into three layers:
 | `crates/server` | Axum router, optional-account auth (Argon2 + bearer sessions + SMTP email confirmation), SQLx SQLite pool + embedded migrations, user-scoped repositories, sync services, scheduler, background loop, OpenAPI generation, binary entrypoint. |
 | `web` | Angular 22 standalone app with signals, IndexedDB, outbox sync, service worker app shell, component tests. |
 | `openapi.json` | Generated OpenAPI 3.1 contract; served at `/api/openapi.json`. |
-| `docs` | Architecture and sync/rules reference. |
+| `docs` | Docs hub, getting started, configuration, development, deployment, architecture, sync/rules and CI/CD references. |
+| `wiki` | GitHub Wiki source pages (user guides + deployment/configuration/troubleshooting). |
 | `.agents/skills` | Concise agent skills keyed to recurring changes. |
 | `scripts/generate-contract.sh` | Rust → `openapi.json` → generated TypeScript types. |
 | `scripts/deploy-preprod.sh` | Server-side preprod deploy (pulls a `release/**` branch, builds, swaps release atomically, runs health checks). |
@@ -50,7 +54,7 @@ Kernote is a local-first system split into three layers:
 
 ### `crates/server`
 
-- `main.rs`: CLI (`--print-openapi`, `--help`, `--version`), env config, tracing, DB connect/migrate, scheduler spawn, TCP listener, graceful Ctrl+C shutdown.
+- `main.rs`: CLI (`--print-openapi`, `--help`, `--version`), env config, tracing, DB connect/migrate, scheduler spawn, TCP listener, graceful `SIGINT`/`SIGTERM` shutdown (aborts scheduler and closes the SQLite pool).
 - `lib.rs`: `AppState { pool, mailer, rate_limiter }` and `build_app` (routes + HTTP tracing; browser CORS is disabled by default and only enabled for exact origins listed in `KERNOTE_CORS_ORIGINS`).
 - `auth.rs`: registration/login/session lifecycle, single-use hashed 24-hour email verification tokens, resend handling. Auth endpoints are throttled by `rate_limit.rs` (in-memory bounded sliding window per client IP and per account, reporting `429` + `Retry-After` via `AppError::RateLimited`). Login performs a dummy Argon2 verification for unknown emails so timing does not distinguish unknown accounts from wrong passwords. Argon2 hashing/verification runs via `tokio::task::spawn_blocking` outside database transactions, so password work never holds the single SQLite connection. Duplicate-email registration still returns `409` (documented enumeration trade-off: registration auto-signs-in new accounts, so there is no safe neutral `AuthResponse`; mitigated by rate limiting).
 - `mail.rs`: `MailConfig` (environment SMTP settings), `Mailer` transports (`Smtp`, `Disabled`, in-memory test outbox), verification email template, and a small plain-SMTP client targeting Mailpit (`127.0.0.1:1025`, web UI `http://127.0.0.1:8026` via `compose.yaml`). Registration logs delivery failures instead of failing account creation; resend surfaces them as `503 email_delivery_failed`.
@@ -230,7 +234,7 @@ Completion and label-added rules execute inside the direct write transaction (`u
 - `ui/label-color-picker.ts`: colored label badge plus inline 8-color palette + "No color" option; emits `LabelColor | null`.
 - `features/due/due-page.ts`: open dated notes grouped Overdue / Today / Upcoming, earliest first, 30s clock refresh. Grouping uses `due_at ?? remind_at`, so a reminder that already fired does not make a task due tomorrow look overdue; items with only a past reminder are overdue.
 - `features/labels/labels-page.ts`: label cards (2-column grid on `sm+`) derived from non-archived notes with counts and colored label badges; links to `/notes?label=...`.
-- `features/rules/rules-page.ts` + `rule-editor.ts`: tonal rule cards with summaries from `I18nService.ruleConfigSummary`, Material switch, edit/delete confirmation; Material dialog editor covers all triggers/conditions/actions with schedule-aware action options and validation. Option `<select>`s using `@for` bind `[selected]` per option so initial edit values display correctly.
+- `features/rules/rules-page.ts` + `rule-editor.ts`: tonal rule cards with summaries from `I18nService.ruleConfigSummary`, Material switch, edit/delete confirmation; Material dialog editor covers all triggers/conditions/actions with schedule-aware action options and validation using the custom `app-select-field` listbox.
 - `features/notifications/notifications-panel.ts`: Material side sheet listing notifications newest first, unread styling, per-item toggle and “Mark all read”.
 - `features/settings/settings-page.ts` (`/settings`): the only place sync messages are shown. For signed-in users: debounced sync tone (`SYNC_STATUS_DELAY_MS = 1500ms`, so fast syncs never flash “Syncing…”), last-synced/error detail, and “Sync now”; for guests: a sign-in prompt. Also Appearance (System/Light/Dark theme + five accent palettes persisted via `ThemeService` and synced to signed-in accounts through the outbox; theme segmented control and accent row span the full card content width), Browser notifications (Off/Enabled/Blocked/Not supported, Enable/Test actions), Language row, and a collapsed **Developer tools** disclosure (storage stat tiles, IndexedDB status, local JSON backup export, OpenAPI contract link). A minimal version line sits at the bottom, generated at build time by `web/scripts/generate-version.mjs` from an exact git tag, a `release/X.Y.Z` branch, or `package.json`; no developer/architecture explanations appear in normal UI.
 - `features/auth/auth-dialog.ts`: bottom-sheet/dialog with Sign in / Create account tabs, client-side validation, localized error mapping, and (when signed in) account summary with email confirmation status + resend action + Sign out (flushes pending sync first, refuses to discard unsynced changes). After registration the dialog stays on the account view so the pending confirmation notice is visible. The optional name field and inline error are persistent `.collapse` panels so the card grows/shrinks smoothly when switching to Create account; login/sign-out close keeps the initiating view visible during the exit animation. Rendered from the app root (not inside animated page containers) so fixed positioning is never affected by page transforms.
