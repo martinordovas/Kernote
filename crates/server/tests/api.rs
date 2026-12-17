@@ -1273,6 +1273,30 @@ async fn recurring_items_spawn_the_next_occurrence_when_completed() {
 }
 
 #[tokio::test]
+async fn password_verification_does_not_hold_the_database_connection() {
+    let server = TestServer::new().await;
+    let login = server.call_raw(
+        Method::POST,
+        "/api/auth/login",
+        Some(json!({ "email": "test@example.com", "password": "wrong-password" })),
+        None,
+    );
+    let items = async {
+        // Let the login request fetch its row and enter Argon2 verification.
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::timeout(
+            std::time::Duration::from_millis(150),
+            server.call_raw(Method::GET, "/api/items", None, Some(&server.token)),
+        )
+        .await
+        .expect("an unrelated DB request must not wait for Argon2")
+    };
+    let ((login_status, _), (items_status, _)) = tokio::join!(login, items);
+    assert_eq!(login_status, StatusCode::UNAUTHORIZED);
+    assert_eq!(items_status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn file_database_uses_wal_and_survives_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nested").join("kernote.db");

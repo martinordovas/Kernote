@@ -77,6 +77,12 @@ fn hash_password(password: &str) -> AppResult<String> {
         .map_err(|error| AppError::Internal(format!("password hashing failed: {error}")))
 }
 
+async fn hash_password_async(password: String) -> AppResult<String> {
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|error| AppError::Internal(format!("password hashing task failed: {error}")))?
+}
+
 fn verify_password(password: &str, stored_hash: &str) -> bool {
     let Ok(parsed) = PasswordHash::new(stored_hash) else {
         tracing::warn!("stored password hash could not be parsed");
@@ -113,6 +119,15 @@ fn verify_login_password(password: &str, stored_hash: Option<&str>) -> bool {
             false
         }
     }
+}
+
+async fn verify_login_password_async(password: String, stored_hash: Option<String>) -> bool {
+    tokio::task::spawn_blocking(move || verify_login_password(&password, stored_hash.as_deref()))
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "password verification task failed");
+            false
+        })
 }
 
 fn generate_token() -> String {
@@ -186,6 +201,9 @@ pub async fn register(
     let email = normalize_email(&request.email)?;
     validate_password(&request.password)?;
     let name = normalize_user_name(request.name)?;
+    // Hash before opening the transaction so Argon2 never holds the single
+    // SQLite connection or blocks an async runtime worker.
+    let password_hash = hash_password_async(request.password).await?;
 
     let mut tx = pool.begin().await?;
     let existing = sqlx::query("SELECT id FROM users WHERE email = ?")
@@ -199,7 +217,6 @@ pub async fn register(
     }
 
     let user_id = new_id();
-    let password_hash = hash_password(&request.password)?;
     sqlx::query(
         "INSERT INTO users (id, email, name, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
@@ -352,21 +369,24 @@ pub async fn login(
     if request.password.is_empty() {
         return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
     }
-    let mut tx = pool.begin().await?;
+    // Fetch the user and run Argon2 outside any transaction/connection so
+    // concurrent requests and the scheduler are not blocked while hashing.
     let row = sqlx::query(
         "SELECT id, email, name, password_hash, email_verified_at FROM users WHERE email = ?",
     )
     .bind(&email)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(pool)
     .await?;
-    let Some(row) = row else {
-        let _ = verify_login_password(&request.password, None);
-        return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
+    let stored_hash = match &row {
+        Some(row) => Some(row.try_get::<String, _>("password_hash")?),
+        None => None,
     };
-    let stored_hash: String = row.try_get("password_hash")?;
-    if !verify_login_password(&request.password, Some(&stored_hash)) {
+    if !verify_login_password_async(request.password, stored_hash).await {
         return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
     }
+    let Some(row) = row else {
+        return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
+    };
     let user = UserPublic {
         id: row.try_get("id")?,
         email: row.try_get("email")?,
@@ -375,6 +395,7 @@ pub async fn login(
             .try_get::<Option<String>, _>("email_verified_at")?
             .is_some(),
     };
+    let mut tx = pool.begin().await?;
     let token = insert_session(&mut tx, &user.id, now).await?;
     tx.commit().await?;
     Ok(AuthResponse { token, user })
