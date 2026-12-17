@@ -23,6 +23,7 @@ import {
   normalizeItemWrite,
   parseLabels,
   toLocalInput,
+  truncateChars,
 } from '../../core/item-utils';
 import { KernoteStore } from '../../core/kernote-store';
 import { DateTimeFieldComponent } from '../../ui/date-time-field';
@@ -171,7 +172,7 @@ export class QuickCaptureComponent {
   }
 
   protected addChecklistItem(): void {
-    const text = cleanSingleLine(this.newChecklistText()).slice(0, 500);
+    const text = truncateChars(cleanSingleLine(this.newChecklistText()), 500);
     if (!text) return;
     if (this.checklist().length >= MAX_CHECKLIST_ENTRIES) {
       this.error.set(this.i18n.t('capture.errorChecklistMax', { max: MAX_CHECKLIST_ENTRIES }));
@@ -202,7 +203,7 @@ export class QuickCaptureComponent {
   protected save(): void {
     const checklistDraft = [...this.checklist()];
     if (this.showChecklist()) {
-      const pending = cleanSingleLine(this.newChecklistText()).slice(0, 500);
+      const pending = truncateChars(cleanSingleLine(this.newChecklistText()), 500);
       if (pending) {
         if (checklistDraft.length >= MAX_CHECKLIST_ENTRIES) {
           this.error.set(this.i18n.t('capture.errorChecklistMax', { max: MAX_CHECKLIST_ENTRIES }));

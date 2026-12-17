@@ -9,15 +9,82 @@ use std::collections::HashSet;
 use chrono::{DateTime, Utc};
 use kernote_core::{
     validate_uuid, Item, ItemStatus, ItemWrite, Notification, Rule, RuleWrite, SyncEntity,
-    SyncMutation, SyncOutcome, SyncRequest, SyncResponse, SyncResult, UserSettingsWrite,
-    MAX_SYNC_MUTATIONS,
+    SyncMutation, SyncOutcome, SyncResponse, SyncResult, UserSettingsWrite, MAX_SYNC_MUTATIONS,
 };
+use serde::Deserialize;
+use serde_json::Value;
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::automations;
 use crate::error::{AppError, AppResult};
 use crate::repo;
 use crate::util::now_utc;
+
+/// Wire envelope for `POST /api/sync` that keeps mutation entries raw so a
+/// single malformed mutation can become a per-item `rejected` result instead
+/// of failing deserialization of the entire batch.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct RawSyncRequest {
+    pub since: i64,
+    pub mutations: Vec<Value>,
+}
+
+#[derive(Debug)]
+pub enum ParsedSyncMutation {
+    Valid(SyncMutation),
+    Invalid {
+        entity: SyncEntity,
+        id: String,
+        error: String,
+    },
+}
+
+#[derive(Debug)]
+pub struct ParsedSyncRequest {
+    pub since: i64,
+    pub mutations: Vec<ParsedSyncMutation>,
+}
+
+fn infer_sync_target(value: &Value) -> (SyncEntity, String) {
+    let op = value.get("op").and_then(Value::as_str).unwrap_or_default();
+    let raw_id = value.get("id").and_then(Value::as_str).unwrap_or_default();
+    match op {
+        "upsert_item" | "delete_item" => (SyncEntity::Item, raw_id.to_owned()),
+        "upsert_rule" | "delete_rule" => (SyncEntity::Rule, raw_id.to_owned()),
+        "mark_notification_read" => (SyncEntity::Notification, raw_id.to_owned()),
+        "upsert_settings" => (SyncEntity::Settings, repo::SETTINGS_ID.to_owned()),
+        _ => (SyncEntity::Item, raw_id.to_owned()),
+    }
+}
+
+impl RawSyncRequest {
+    /// Deserialize every mutation independently. Invalid entries become
+    /// `Invalid` results that `push` reports as `rejected`.
+    pub fn parse(self) -> ParsedSyncRequest {
+        let mutations = self
+            .mutations
+            .into_iter()
+            .map(
+                |value| match serde_json::from_value::<SyncMutation>(value.clone()) {
+                    Ok(mutation) => ParsedSyncMutation::Valid(mutation),
+                    Err(error) => {
+                        let (entity, id) = infer_sync_target(&value);
+                        ParsedSyncMutation::Invalid {
+                            entity,
+                            id,
+                            error: format!("invalid mutation payload: {error}"),
+                        }
+                    }
+                },
+            )
+            .collect();
+        ParsedSyncRequest {
+            since: self.since,
+            mutations,
+        }
+    }
+}
 
 /// Result of an item/rule upsert or delete inside a transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,7 +396,7 @@ fn result_for(
 pub async fn push(
     pool: &SqlitePool,
     user_id: &str,
-    request: SyncRequest,
+    request: ParsedSyncRequest,
 ) -> AppResult<SyncResponse> {
     if request.since < 0 {
         return Err(AppError::Validation(
@@ -358,7 +425,42 @@ pub async fn push(
     let mut force_rule_ids: HashSet<String> = HashSet::new();
     let mut force_settings = false;
 
-    for (index, mutation) in request.mutations.iter().enumerate() {
+    for (index, parsed) in request.mutations.iter().enumerate() {
+        let mutation = match parsed {
+            ParsedSyncMutation::Valid(mutation) => mutation,
+            ParsedSyncMutation::Invalid { entity, id, error } => {
+                let entity = *entity;
+                let valid_id = validate_uuid(id).ok();
+                match entity {
+                    SyncEntity::Item => {
+                        if let Some(valid_id) = &valid_id {
+                            force_item_ids.insert(valid_id.clone());
+                        }
+                    }
+                    SyncEntity::Rule => {
+                        if let Some(valid_id) = &valid_id {
+                            force_rule_ids.insert(valid_id.clone());
+                        }
+                    }
+                    SyncEntity::Settings => force_settings = true,
+                    SyncEntity::Notification => {}
+                }
+                let result_id = if entity == SyncEntity::Settings {
+                    repo::SETTINGS_ID.to_owned()
+                } else {
+                    valid_id.unwrap_or_else(|| id.clone())
+                };
+                results.push(result_for(
+                    index,
+                    entity,
+                    result_id,
+                    SyncOutcome::Rejected,
+                    None,
+                    Some(error.clone()),
+                ));
+                continue;
+            }
+        };
         match mutation {
             SyncMutation::UpsertItem {
                 id: raw_id,

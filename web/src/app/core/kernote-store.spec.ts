@@ -105,11 +105,53 @@ describe('KernoteStore offline queue and sync application', () => {
     expect((store.items()[0] as Item & { body?: string }).body).toBe('buy oat milk');
   });
 
-  it('hard-deletes a never-synced item and cancels its outbox entry', () => {
+  it('queues an idempotent delete for a never-synced item', () => {
     const id = store.createItem({ body: 'temporary' })!;
     store.deleteItem(id);
+    expect(store.items()).toHaveLength(0);
+    expect(store.outboxCount()).toBe(1);
+    expect(store.outboxSnapshot()[0].mutation).toEqual({
+      op: 'delete_item',
+      id,
+      base_version: null,
+    });
+  });
+
+  it('queues an idempotent delete after a create response was lost', async () => {
+    const id = store.createItem({ body: 'ephemeral' })!;
+    const pushedCreate = store.outboxSnapshot();
+    expect(pushedCreate[0].mutation).toMatchObject({ op: 'upsert_item', base_version: null });
+
+    // The create reached the server but its response was lost; the outbox still
+    // holds upsert_item when the user deletes the item locally.
+    store.deleteItem(id);
+    expect(store.items()).toHaveLength(0);
+    const snapshot = store.outboxSnapshot();
+    expect(snapshot).toHaveLength(1);
+    expect(snapshot[0].mutation).toEqual({ op: 'delete_item', id, base_version: null });
+
+    await store.applySync(
+      syncResponse({
+        cursor: 2,
+        items: [baseItem({ id, version: 2, deleted_at: SERVER_TIME, updated_at: SERVER_TIME })],
+        results: [{ mutation_index: 0, entity: 'item', id, outcome: 'applied', version: 2 }],
+      }),
+      snapshot,
+    );
     expect(store.outboxCount()).toBe(0);
     expect(store.items()).toHaveLength(0);
+  });
+
+  it('queues an idempotent delete for a rule whose create response was lost', () => {
+    const id = store.createRule(ruleWrite)!;
+    store.deleteRule(id);
+    expect(store.rules()).toHaveLength(0);
+    expect(store.outboxCount()).toBe(1);
+    expect(store.outboxSnapshot()[0].mutation).toEqual({
+      op: 'delete_rule',
+      id,
+      base_version: null,
+    });
   });
 
   it('applies an acknowledged push, advances the cursor, and tracks version', async () => {
@@ -225,11 +267,121 @@ describe('KernoteStore offline queue and sync application', () => {
     });
   });
 
-  it('compensates when a brand-new item is deleted while its create is in flight', async () => {
+  it('keeps a newer local edit when an older in-flight push conflicts', async () => {
+    await store.applySync(syncResponse({ cursor: 1, items: [baseItem()] }), []);
+    store.replaceItem(ITEM_ID, { body: 'first edit' });
+    const pushed = store.outboxSnapshot();
+
+    store.replaceItem(ITEM_ID, { body: 'second edit' });
+    expect(store.outboxSnapshot()[0].token).not.toBe(pushed[0].token);
+
+    const authoritative = baseItem({ body: 'server edit', version: 2 });
+    await store.applySync(
+      syncResponse({
+        cursor: 2,
+        items: [authoritative],
+        results: [
+          {
+            mutation_index: 0,
+            entity: 'item',
+            id: ITEM_ID,
+            outcome: 'conflict',
+            version: 2,
+            error: 'version conflict',
+          },
+        ],
+      }),
+      pushed,
+    );
+
+    expect(store.outboxCount()).toBe(1);
+    expect(store.items()[0].body).toBe('second edit');
+    const pending = store.outboxSnapshot()[0];
+    expect(pending.baseVersion).toBe(2);
+    expect(pending.mutation).toMatchObject({
+      op: 'upsert_item',
+      base_version: 2,
+      item: { body: 'second edit' },
+    });
+  });
+
+  it('keeps a newer local edit when an older in-flight push is rejected', async () => {
+    await store.applySync(syncResponse({ cursor: 1, items: [baseItem()] }), []);
+    store.replaceItem(ITEM_ID, { body: 'first edit' });
+    const pushed = store.outboxSnapshot();
+    store.replaceItem(ITEM_ID, { body: 'second edit' });
+
+    await store.applySync(
+      syncResponse({
+        cursor: 2,
+        items: [baseItem({ body: 'server edit', version: 3 })],
+        results: [
+          {
+            mutation_index: 0,
+            entity: 'item',
+            id: ITEM_ID,
+            outcome: 'rejected',
+            version: null,
+            error: 'validation failed',
+          },
+        ],
+      }),
+      pushed,
+    );
+
+    expect(store.outboxCount()).toBe(1);
+    expect(store.items()[0].body).toBe('second edit');
+    const pending = store.outboxSnapshot()[0];
+    expect(pending.baseVersion).toBe(3);
+    expect(pending.mutation).toMatchObject({
+      op: 'upsert_item',
+      base_version: 3,
+      item: { body: 'second edit' },
+    });
+  });
+
+  it('keeps a newer local edit when an older conflict has no server entity', async () => {
+    await store.applySync(syncResponse({ cursor: 1, items: [baseItem()] }), []);
+    store.replaceItem(ITEM_ID, { body: 'first edit' });
+    const pushed = store.outboxSnapshot();
+    store.replaceItem(ITEM_ID, { body: 'second edit' });
+
+    await store.applySync(
+      syncResponse({
+        cursor: 0,
+        items: [],
+        results: [
+          {
+            mutation_index: 0,
+            entity: 'item',
+            id: ITEM_ID,
+            outcome: 'conflict',
+            version: null,
+            error: 'item does not exist on the server',
+          },
+        ],
+      }),
+      pushed,
+    );
+
+    expect(store.outboxCount()).toBe(1);
+    expect(store.items()[0].body).toBe('second edit');
+    const pending = store.outboxSnapshot()[0];
+    expect(pending.baseVersion).toBeNull();
+    expect(pending.mutation).toMatchObject({ op: 'upsert_item', base_version: null });
+  });
+
+  it('deletes a brand-new item whose create is still in flight', async () => {
     const id = store.createItem({ body: 'ephemeral' })!;
     const pushed = store.outboxSnapshot();
-    store.deleteItem(id); // hard delete: outbox empty, local item gone
-    expect(store.outboxCount()).toBe(0);
+    store.deleteItem(id);
+    expect(store.items()).toHaveLength(0);
+    expect(store.outboxCount()).toBe(1);
+    expect(store.outboxSnapshot()[0].mutation).toEqual({
+      op: 'delete_item',
+      id,
+      base_version: null,
+    });
 
     await store.applySync(
       syncResponse({
@@ -240,7 +392,7 @@ describe('KernoteStore offline queue and sync application', () => {
       pushed,
     );
 
-    // The created item is hidden and a compensating delete is queued.
+    // The server item stays hidden and the pending delete is rebased on it.
     expect(store.items()).toHaveLength(0);
     expect(store.outboxCount()).toBe(1);
     expect(store.outboxSnapshot()[0].mutation).toEqual({

@@ -2,12 +2,13 @@
 //! which adds optimistic concurrency and batches mutations; these endpoints are
 //! convenient for scripts and curl.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use kernote_core::{new_id, validate_uuid, Item, ItemStatus, ItemWrite};
 use serde::Deserialize;
 
+use super::{ApiJson, ApiQuery};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::repo;
@@ -43,7 +44,7 @@ pub struct ListItemsQuery {
 pub async fn list_items(
     State(state): State<AppState>,
     auth: AuthUser,
-    Query(query): Query<ListItemsQuery>,
+    ApiQuery(query): ApiQuery<ListItemsQuery>,
 ) -> AppResult<Json<Vec<Item>>> {
     let mut conn = state.pool.acquire().await?;
     let mut items = repo::list_items(&mut conn, &auth.id).await?;
@@ -79,7 +80,7 @@ pub async fn list_items(
 pub async fn create_item(
     State(state): State<AppState>,
     auth: AuthUser,
-    Json(mut write): Json<ItemWrite>,
+    ApiJson(mut write): ApiJson<ItemWrite>,
 ) -> AppResult<(StatusCode, Json<Item>)> {
     write.normalize_and_validate()?;
     let id = new_id();
@@ -144,7 +145,7 @@ pub async fn put_item(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(raw_id): Path<String>,
-    Json(mut write): Json<ItemWrite>,
+    ApiJson(mut write): ApiJson<ItemWrite>,
 ) -> AppResult<Json<Item>> {
     let id = validate_uuid(&raw_id)?;
     write.normalize_and_validate()?;

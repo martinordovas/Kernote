@@ -10,6 +10,7 @@ import type {
   RuleWrite,
   SyncMutation,
   SyncResponse,
+  SyncResult,
   ThemePreference,
   UserSettings,
   UserSettingsWrite,
@@ -21,6 +22,7 @@ import {
   normalizeRuleWrite,
   optimisticItemFromWrite,
   optimisticRuleFromWrite,
+  sanitizeWellFormedDeep,
   writeFromItem,
   writeFromRule,
 } from './item-utils';
@@ -104,10 +106,12 @@ export class KernoteStore {
       this.persistenceAvailable.set(available);
       if (available) {
         const loaded = await this.db.loadAll();
-        this._items.set(loaded.items);
-        this._rules.set(loaded.rules);
-        this._notifications.set(loaded.notifications);
-        const outbox = [...loaded.outbox].sort((a, b) => a.queuedAt - b.queuedAt);
+        this._items.set(sanitizeWellFormedDeep(loaded.items));
+        this._rules.set(sanitizeWellFormedDeep(loaded.rules));
+        this._notifications.set(sanitizeWellFormedDeep(loaded.notifications));
+        const outbox = sanitizeWellFormedDeep(
+          [...loaded.outbox].sort((a, b) => a.queuedAt - b.queuedAt),
+        );
         this._outbox.set(outbox);
         this._cursor.set(loaded.cursor);
         this._lastSyncedAt.set(loaded.lastSyncedAt);
@@ -207,17 +211,11 @@ export class KernoteStore {
         ? existing.version
         : null;
 
-    if (baseVersion === null) {
-      // Never reached the server: drop it locally and cancel its queued create.
-      const nextOutbox = this._outbox().filter((entry) => entry.key !== key);
-      this.persist({ itemsDelete: [id], outboxDelete: [key] });
-      this._items.set(this._items().filter((item) => item.id !== id));
-      this.setLocalOutbox(nextOutbox);
-      return;
-    }
-
     const now = new Date().toISOString();
     const tombstone: Item = { ...existing, deleted_at: now, updated_at: now };
+    // Always queue a delete, even when baseVersion is null. The server treats a
+    // null base as an idempotent delete, which covers a create that reached the
+    // server but whose response was lost before the user deleted the item.
     const entry = this.makeEntry(
       ITEM,
       id,
@@ -355,16 +353,10 @@ export class KernoteStore {
         ? existing.version
         : null;
 
-    if (baseVersion === null) {
-      const nextOutbox = this._outbox().filter((entry) => entry.key !== key);
-      this.persist({ rulesDelete: [id], outboxDelete: [key] });
-      this._rules.set(this._rules().filter((rule) => rule.id !== id));
-      this.setLocalOutbox(nextOutbox);
-      return;
-    }
-
     const now = new Date().toISOString();
     const tombstone: Rule = { ...existing, deleted_at: now, updated_at: now };
+    // Same idempotent-delete policy as items: never cancel a potentially
+    // delivered create just because its response was lost.
     const entry = this.makeEntry(
       RULE,
       id,
@@ -690,10 +682,32 @@ export class KernoteStore {
             mutation: this.rebaseMutation(current.mutation, result.version ?? null),
           });
         }
-      } else {
-        // Conflicts and rejections are server-wins: discard local pending edits
-        // and let the authoritative entity below replace optimistic state.
+      } else if (
+        result.entity === NOTIFICATION ||
+        !current ||
+        current.token === pushedEntry.token
+      ) {
+        // Conflicts and rejections are server-wins unless a newer local edit was
+        // queued while this push was in flight (notifications have no versions).
         outbox.delete(pushedEntry.key);
+      } else {
+        // A newer local edit was queued while this push was in flight. Preserve
+        // it and rebase it onto the authoritative server version so the next
+        // sync can apply the newer intent instead of silently losing it.
+        const authoritativeVersion = this.authoritativeVersionFor(result, response);
+        if (authoritativeVersion !== null) {
+          outbox.set(pushedEntry.key, {
+            ...current,
+            baseVersion: authoritativeVersion,
+            mutation: this.rebaseMutation(current.mutation, authoritativeVersion),
+          });
+        } else {
+          outbox.set(pushedEntry.key, {
+            ...current,
+            baseVersion: null,
+            mutation: this.clearMutationBaseVersion(current.mutation),
+          });
+        }
       }
     }
 
@@ -724,6 +738,7 @@ export class KernoteStore {
     // not exist on the server (for example after a server database reset).
     for (const result of orderedResults) {
       if (result.outcome === 'applied') continue;
+      if (outbox.has(this.entityKey(result.entity, result.id))) continue;
       if (result.entity === ITEM && !serverItemIds.has(result.id)) {
         items.delete(result.id);
       } else if (result.entity === RULE && !serverRuleIds.has(result.id)) {
@@ -790,6 +805,33 @@ export class KernoteStore {
     this._lastSyncedAt.set(response.server_time);
 
     await writePromise;
+  }
+
+  private authoritativeVersionFor(result: SyncResult, response: SyncResponse): number | null {
+    if (result.version != null && result.version > 0) return result.version;
+    switch (result.entity) {
+      case ITEM:
+        return response.items.find((item) => item.id === result.id)?.version ?? null;
+      case RULE:
+        return response.rules.find((rule) => rule.id === result.id)?.version ?? null;
+      case SETTINGS:
+        return response.settings?.version ?? null;
+      default:
+        return null;
+    }
+  }
+
+  private clearMutationBaseVersion(mutation: SyncMutation): SyncMutation {
+    switch (mutation.op) {
+      case 'upsert_item':
+      case 'delete_item':
+      case 'upsert_rule':
+      case 'delete_rule':
+      case 'upsert_settings':
+        return { ...mutation, base_version: null };
+      default:
+        return mutation;
+    }
   }
 
   rebaseMutation(mutation: SyncMutation, version: number | null): SyncMutation {

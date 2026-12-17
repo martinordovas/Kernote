@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use kernote_core::{new_id, validate_uuid, Rule, RuleWrite};
 
+use super::ApiJson;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::repo;
@@ -48,7 +49,7 @@ pub async fn list_rules(
 pub async fn create_rule(
     State(state): State<AppState>,
     auth: AuthUser,
-    Json(mut write): Json<RuleWrite>,
+    ApiJson(mut write): ApiJson<RuleWrite>,
 ) -> AppResult<(StatusCode, Json<Rule>)> {
     write.normalize_and_validate()?;
     let id = new_id();
@@ -111,7 +112,7 @@ pub async fn put_rule(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(raw_id): Path<String>,
-    Json(mut write): Json<RuleWrite>,
+    ApiJson(mut write): ApiJson<RuleWrite>,
 ) -> AppResult<Json<Rule>> {
     let id = validate_uuid(&raw_id)?;
     write.normalize_and_validate()?;

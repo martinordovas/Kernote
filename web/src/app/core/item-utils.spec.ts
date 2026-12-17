@@ -1,11 +1,15 @@
 import {
   alignReminderWeekday,
+  codePointLength,
   fromLocalInput,
   itemNextDate,
   itemScheduleAnchor,
   normalizeItemWrite,
   parseLabels,
+  sanitizeWellFormedDeep,
   toLocalInput,
+  truncateChars,
+  wellFormedText,
   writeFromItem,
 } from './item-utils';
 import type { Item } from './api.models';
@@ -76,6 +80,43 @@ describe('item-utils', () => {
     expect(local).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
     expect(fromLocalInput(local)).toBe(iso);
     expect(fromLocalInput('')).toBeNull();
+  });
+
+  it('truncates by Unicode code points without splitting surrogate pairs', () => {
+    const exactBoundary = `${'a'.repeat(199)}😀`;
+    expect(codePointLength(exactBoundary)).toBe(200);
+    const normalized = normalizeItemWrite({ title: exactBoundary });
+    expect(normalized.title).toBe(exactBoundary);
+    expect(Array.from(normalized.title ?? '')).toHaveLength(200);
+    expect(normalized.title).not.toMatch(/[\uD800-\uDFFF]/u);
+
+    const overBoundary = `${'a'.repeat(199)}😀tail`;
+    expect(truncateChars(overBoundary, 200)).toBe(exactBoundary);
+
+    const labelBoundary = `${'a'.repeat(31)}😀tail`;
+    const labels = parseLabels(`#${labelBoundary}`);
+    expect(labels).toEqual([`${'a'.repeat(31)}😀`]);
+    expect(labels[0]).toBe(wellFormedText(labels[0]));
+  });
+
+  it('replaces unpaired surrogates in text and persisted structures', () => {
+    const malformed = `a\uD83D`;
+    expect(wellFormedText(malformed)).toBe('a\uFFFD');
+    expect(wellFormedText('a\uDE00b')).toBe('a\uFFFDb');
+    expect(wellFormedText('ok 😀')).toBe('ok 😀');
+
+    const normalized = normalizeItemWrite({
+      title: malformed,
+      body: `body\uD800`,
+      checklist: [{ id: 'a', text: `check\uDC00`, done: false }],
+    });
+    expect(JSON.parse(JSON.stringify(normalized))).toEqual(normalized);
+
+    const sanitized = sanitizeWellFormedDeep({
+      nested: [{ text: `bad\uD800text` }],
+      value: 3,
+    });
+    expect(sanitized).toEqual({ nested: [{ text: 'bad\uFFFDtext' }], value: 3 });
   });
 
   it('picks due/reminder anchors and rebuilds write payloads', () => {

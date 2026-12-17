@@ -36,7 +36,7 @@ export class AuthDialogComponent implements OnInit, AfterViewInit, OnDestroy {
 
   protected readonly mode = computed<AuthMode>(() => this.auth.dialogMode());
   protected readonly name = signal('');
-  protected readonly email = signal('');
+  protected readonly email = signal(this.auth.reauthEmail() ?? '');
   protected readonly password = signal('');
   protected readonly confirmPassword = signal('');
   protected readonly showPassword = signal(false);

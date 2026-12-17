@@ -144,9 +144,14 @@ export class SettingsPageComponent implements OnDestroy {
   protected readonly syncDetail = computed(() => {
     if (this.displayedTone() === 'error') {
       const pending = this.sync.pendingCount();
-      return pending > 0
-        ? this.i18n.t('settings.sync.syncFailedPending', { count: pending })
-        : this.i18n.t('settings.sync.syncFailed');
+      const summary =
+        pending > 0
+          ? this.i18n.t('settings.sync.syncFailedPending', { count: pending })
+          : this.i18n.t('settings.sync.syncFailed');
+      const detail = this.sync.errorMessage();
+      return detail
+        ? this.i18n.t('settings.sync.syncFailedWithDetail', { summary, detail })
+        : summary;
     }
     const last = this.sync.lastSyncedAt();
     return last

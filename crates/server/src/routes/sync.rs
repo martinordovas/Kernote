@@ -1,14 +1,15 @@
 //! Incremental sync endpoints: pull changes after a cursor and push a batch of
 //! optimistic offline mutations.
 
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::Json;
 use kernote_core::{SyncRequest, SyncResponse};
 use serde::Deserialize;
 
+use super::{ApiJson, ApiQuery};
 use crate::auth::AuthUser;
 use crate::error::AppResult;
-use crate::sync;
+use crate::sync::{self, RawSyncRequest};
 use crate::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -33,7 +34,7 @@ pub struct SyncQuery {
 pub async fn pull_sync(
     State(state): State<AppState>,
     auth: AuthUser,
-    Query(query): Query<SyncQuery>,
+    ApiQuery(query): ApiQuery<SyncQuery>,
 ) -> AppResult<Json<SyncResponse>> {
     let since = query.since.unwrap_or(0);
     Ok(Json(sync::pull(&state.pool, &auth.id, since).await?))
@@ -50,14 +51,17 @@ pub async fn pull_sync(
     responses(
         (status = 200, description = "Mutation results plus incremental pull", body = SyncResponse),
         (status = 401, description = "Missing or invalid bearer token", body = kernote_core::ApiError),
-        (status = 400, description = "Cursor is ahead of the server; resync from 0", body = kernote_core::ApiError),
-        (status = 422, description = "Invalid request bounds", body = kernote_core::ApiError)
+        (status = 400, description = "Cursor is ahead of the server or malformed JSON request body", body = kernote_core::ApiError),
+        (status = 413, description = "Request body exceeds the 16 MiB sync limit", body = kernote_core::ApiError),
+        (status = 415, description = "Missing or unsupported Content-Type", body = kernote_core::ApiError),
+        (status = 422, description = "Invalid request bounds or request body shape", body = kernote_core::ApiError)
     )
 )]
 pub async fn push_sync(
     State(state): State<AppState>,
     auth: AuthUser,
-    Json(request): Json<SyncRequest>,
+    ApiJson(request): ApiJson<RawSyncRequest>,
 ) -> AppResult<Json<SyncResponse>> {
+    let request = request.parse();
     Ok(Json(sync::push(&state.pool, &auth.id, request).await?))
 }

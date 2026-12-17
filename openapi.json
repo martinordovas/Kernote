@@ -1162,7 +1162,7 @@
             }
           },
           "400": {
-            "description": "Cursor is ahead of the server; resync from 0",
+            "description": "Cursor is ahead of the server or malformed JSON request body",
             "content": {
               "application/json": {
                 "schema": {
@@ -1181,8 +1181,28 @@
               }
             }
           },
+          "413": {
+            "description": "Request body exceeds the 16 MiB sync limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Missing or unsupported Content-Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "422": {
-            "description": "Invalid request bounds",
+            "description": "Invalid request bounds or request body shape",
             "content": {
               "application/json": {
                 "schema": {

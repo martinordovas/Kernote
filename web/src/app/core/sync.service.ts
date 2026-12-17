@@ -4,13 +4,45 @@ import { ApiClient, ApiRequestError } from './api.client';
 import type { SyncResponse } from './api.models';
 import { AuthService } from './auth.service';
 import { I18nService } from './i18n.service';
+import type { OutboxEntry } from './kernote-db';
 import { KernoteStore } from './kernote-store';
 
 export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error';
 
 const DEBOUNCE_MS = 350;
 const POLL_INTERVAL_MS = 15_000;
-const MAX_MUTATIONS_PER_PUSH = 500;
+export const MAX_MUTATIONS_PER_PUSH = 500;
+/** Keep client payloads well below the server's 16 MiB sync body limit. */
+export const MAX_PUSH_BYTES = 1024 * 1024;
+
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
+/**
+ * Select the oldest outbox entries that fit in one push request, bounded by
+ * both mutation count and serialized UTF-8 payload size. The first entry is
+ * always selected even if it alone exceeds the soft batch target so a single
+ * large mutation can still be sent (up to the hard server limit).
+ */
+export function selectPushBatch(entries: readonly OutboxEntry[], since: number): OutboxEntry[] {
+  const selected: OutboxEntry[] = [];
+  let bytes = utf8ByteLength(JSON.stringify({ since, mutations: [] }));
+  for (const entry of entries) {
+    if (selected.length >= MAX_MUTATIONS_PER_PUSH) break;
+    const entryBytes = utf8ByteLength(JSON.stringify(entry.mutation)) + 1;
+    if (selected.length > 0 && bytes + entryBytes > MAX_PUSH_BYTES) break;
+    selected.push(entry);
+    bytes += entryBytes;
+  }
+  return selected;
+}
+
+/** Whether a sync failure is transient and worth automatic exponential retry. */
+export function isRetryableSyncError(error: unknown): boolean {
+  if (!(error instanceof ApiRequestError)) return false;
+  return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
+}
 
 /**
  * Coordinates incremental sync with the backend.
@@ -19,7 +51,9 @@ const MAX_MUTATIONS_PER_PUSH = 500;
  *   burst of typing or checklist toggles becomes a single coalesced request.
  * - With an empty outbox it performs a lightweight cursor pull (`GET /api/sync`).
  * - One sync is in flight at a time; edits made during a push are rebased and
- *   pushed on a follow-up pass. Failures retry with capped exponential backoff.
+ *   pushed on a follow-up pass. Transient failures retry with capped
+ *   exponential backoff; permanent 4xx failures stop automatic polling/retries
+ *   until the user retries manually or changes/comes back online.
  * - Browser online/offline, focus, visibility, and a visible-tab poll keep the
  *   local database converging without tight polling.
  */
@@ -84,6 +118,7 @@ export class SyncService {
       this.pollTimer = setInterval(() => {
         if (
           this._online() &&
+          this._status() !== 'error' &&
           this.auth.isAuthenticated() &&
           document.visibilityState !== 'hidden'
         ) {
@@ -122,8 +157,8 @@ export class SyncService {
           this._status.set('idle');
           return;
         }
-        const snapshot = this.store.outboxSnapshot().slice(0, MAX_MUTATIONS_PER_PUSH);
         const since = this.store.cursor();
+        const snapshot = selectPushBatch(this.store.outboxSnapshot(), since);
         let response: SyncResponse;
         try {
           response =
@@ -171,8 +206,16 @@ export class SyncService {
       console.warn('Kernote: sync failed', error);
       this._errorMessage.set(message);
       this._status.set('error');
-      this.retryAttempt += 1;
-      this.scheduleRetry();
+      if (isRetryableSyncError(error)) {
+        this.retryAttempt += 1;
+        this.scheduleRetry();
+      } else {
+        // Permanent API errors (for example 413/422) cannot succeed by simply
+        // resending the same outbox snapshot; wait for an explicit Sync now,
+        // a local edit, reconnection, or re-authentication to retry.
+        this.retryAttempt = 0;
+        this.clearRetry();
+      }
     } finally {
       this.inFlight = false;
       if (!this.auth.isAuthenticated()) {
@@ -238,11 +281,11 @@ export class SyncService {
   };
 
   private readonly handleFocus = (): void => {
-    if (this._online()) void this.syncNow();
+    if (this._online() && this._status() !== 'error') void this.syncNow();
   };
 
   private readonly handleVisibility = (): void => {
-    if (document.visibilityState === 'visible' && this._online()) {
+    if (document.visibilityState === 'visible' && this._online() && this._status() !== 'error') {
       void this.syncNow();
     }
   };

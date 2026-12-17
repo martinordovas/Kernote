@@ -1636,7 +1636,7 @@ export interface operations {
                     "application/json": components["schemas"]["SyncResponse"];
                 };
             };
-            /** @description Cursor is ahead of the server; resync from 0 */
+            /** @description Cursor is ahead of the server or malformed JSON request body */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1654,7 +1654,25 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Invalid request bounds */
+            /** @description Request body exceeds the 16 MiB sync limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or unsupported Content-Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Invalid request bounds or request body shape */
             422: {
                 headers: {
                     [name: string]: unknown;

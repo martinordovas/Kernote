@@ -6,6 +6,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use kernote_core::{AuthResponse, LoginRequest, RegisterRequest, UserPublic, VerifyEmailRequest};
 
+use super::ApiJson;
 use crate::auth::{self, AuthUser};
 use crate::error::AppResult;
 use crate::util::now_utc;
@@ -25,7 +26,7 @@ use crate::AppState;
 )]
 pub async fn register(
     State(state): State<AppState>,
-    Json(request): Json<RegisterRequest>,
+    ApiJson(request): ApiJson<RegisterRequest>,
 ) -> AppResult<(StatusCode, Json<AuthResponse>)> {
     let response = auth::register(&state.pool, &state.mailer, request, now_utc()).await?;
     Ok((StatusCode::CREATED, Json(response)))
@@ -45,7 +46,7 @@ pub async fn register(
 )]
 pub async fn verify_email(
     State(state): State<AppState>,
-    Json(request): Json<VerifyEmailRequest>,
+    ApiJson(request): ApiJson<VerifyEmailRequest>,
 ) -> AppResult<StatusCode> {
     auth::verify_email(&state.pool, request, now_utc()).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -85,7 +86,7 @@ pub async fn resend_verification(
 )]
 pub async fn login(
     State(state): State<AppState>,
-    Json(request): Json<LoginRequest>,
+    ApiJson(request): ApiJson<LoginRequest>,
 ) -> AppResult<Json<AuthResponse>> {
     let response = auth::login(&state.pool, request, now_utc()).await?;
     Ok(Json(response))

@@ -63,7 +63,7 @@ Kernote is a local-first system split into three layers:
   - `pull`: read-only cursor snapshot + changed entities including settings.
   - `push`: validates/pushes mutations in order inside one transaction, aggregates per-mutation results, force-includes authoritative entities for conflicts/rejections (including settings), returns changes after `since`.
 - `automations.rs`: `run_scheduler_tick` (reminders → due rules → schedule rules in one transaction), `spawn_next_occurrence`, direct hooks (`fire_item_completed`, `fire_labels_added`), and `execute_action` for all seven actions. Reminders with `remind_weekdays` advance `remind_at` to the next selected local weekday/time (via `next_weekday_reminder`) inside the same tick and bump the item version/change log. `spawn_scheduler` ticks immediately then every interval (`MissedTickBehavior::Skip`).
-- `routes/`: `system.rs`, `auth.rs`, `items.rs`, `rules.rs`, `notifications.rs`, `sync.rs`. Each handler carries its `#[utoipa::path]` annotation next to the code. Public auth endpoints are register/login/`verify-email`; `resend-verification`, `me`, and `logout` require a bearer token.
+- `routes/`: `system.rs`, `auth.rs`, `items.rs`, `rules.rs`, `notifications.rs`, `sync.rs`. Each handler carries its `#[utoipa::path]` annotation next to the code. Public auth endpoints are register/login/`verify-email`; `resend-verification`, `me`, and `logout` require a bearer token. `routes/mod.rs` provides `ApiJson`/`ApiQuery` extractors that turn Axum rejections into `ApiError` JSON responses.
 - `openapi.rs`: `ApiDoc` listing all paths/schemas/tags; `openapi_json()` renders once via `OnceLock`; tests verify core paths and freshness against `openapi.json`.
 - `util.rs`: UTC timestamp truncation to milliseconds, fixed-width formatting `YYYY-MM-DDTHH:MM:SS.mmmZ`, parsing. Fixed-width storage strings make SQLite text comparisons chronological.
 
@@ -177,11 +177,11 @@ Completion and label-added rules execute inside the direct write transaction (`u
 | `theme.service.ts` | System-first light/dark preference (`system` writes no `data-theme`; `light`/`dark` override stored in `localStorage` under `kernote.theme`) and dynamic `theme-color` meta. Exposes `onChange` for local user edits and `applySynced` for account settings without echo-queueing. |
 | `settings-sync.service.ts` | Bridges `ThemeService` and `KernoteStore`: local theme/accent edits call `setSettings()` (optimistic meta write + coalesced `upsert_settings` outbox mutation); synced account settings are applied to the UI/localStorage; seeds local preferences on first authenticated launch. |
 | `search.service.ts` | Global notes/labels search query shared by the top app bar and Notes page. |
-| `auth.service.ts` | Optional accounts: cached user + bearer token, register/login/logout, email verification/resend, `validateSession`, 401 handling, auth dialog state, guest-data adoption on sign-in. |
+| `auth.service.ts` | Optional accounts: cached user + bearer token, register/login/logout, email verification/resend, `validateSession`, 401 handling (preserves local cache/outbox and remembers the account for re-authentication), auth dialog state, guest-data adoption on first sign-in. |
 | `browser-notification.service.ts` | Opt-in Web Notifications API bridge: permission signal, `enable()`, `sendTest()`, and an effect that shows native notifications for fresh unread notifications arriving via sync (service worker `showNotification` with `new Notification` fallback). |
 | `kernote-store.ts` | Signals + optimistic actions + outbox coalescing + `applySync(response, pushed)`. |
-| `sync.service.ts` | Single-flight sync loop, 350ms debounce after local mutations, 15s visible-tab poll, focus/visibility/online triggers, exponential retry (2s→30s cap), cursor-ahead auto full-resync. |
-| `item-utils.ts` | Normalization mirroring Rust validation, local datetime input helpers, schedule anchors, action/trigger helpers. All display formatting and rule summaries live in `I18nService`. |
+| `sync.service.ts` | Single-flight sync loop, 350ms debounce after local mutations, 15s visible-tab poll, focus/visibility/online triggers, exponential retry for transient failures only (2s→30s cap; permanent 4xx errors stop auto-retry/polling and surface error detail in Settings), cursor-ahead auto full-resync, and outbox batching by 500 mutations/~1 MiB UTF-8 bytes under the 16 MiB server body limit. |
+| `item-utils.ts` | Normalization mirroring Rust validation (including code-point truncation and well-formed Unicode sanitization), local datetime input helpers, schedule anchors, action/trigger helpers. All display formatting and rule summaries live in `I18nService`. |
 | `editor.service.ts` | Global item editor state (`openNew(prefill)`, `openEdit(item snapshot)`, `close()`). |
 
 ### IndexedDB stores and signals
@@ -194,7 +194,7 @@ Completion and label-added rules execute inside the direct write transaction (`u
 ### Local actions
 
 - `createItem`/`replaceItem`/`deleteItem`, convenience actions `toggleDone`, `togglePin`, `toggleChecklistEntry`, `setArchived`. Creating/editing normalizes locally, sets `version: 0` for new items (server version otherwise), updates `updated_at`, and queues `upsert_item` with `base_version` from the existing outbox entry or the item's server version (`null` for new).
-- Deleting a never-synced entity hard-removes it and cancels its outbox entry. Deleting a synced entity writes a local tombstone and queues `delete_item` with the stored base version.
+- Deleting any entity writes a local tombstone and queues `delete_item`/`delete_rule` with the stored base version, or `base_version: null` for never-acknowledged creates (the server treats this as an idempotent delete, preventing resurrection after a lost create response).
 - Rule actions mirror items (`createRule`, `updateRule`, `toggleRuleEnabled`, `deleteRule`).
 - Notifications mark read/unread locally and queue `mark_notification_read`; mark-all loops the unread list (each entry coalesces independently).
 - `setSettings(theme, accent)` updates cached `UserSettings` in meta and queues/coalesces `upsert_settings` with the server `base_version` (or `null` for local-only settings). On sign-in, `adoptLocalDataForAccount()` also seeds the local device preferences with `base_version: null`; strict server conflict resolution lets existing account settings win.
@@ -206,9 +206,10 @@ Completion and label-added rules execute inside the direct write transaction (`u
    - `applied` + matching token → remove pending entry; response entity applies.
    - `applied` + token mismatch (edited during flight) → keep newer optimistic entity, rebase pending mutation's `base_version` to `result.version`, response entity is skipped.
    - `applied` + pending missing (new local entity hard-deleted during flight) → queue a compensating delete at `result.version`; response entity is skipped.
-   - `conflict`/`rejected` → drop pending entry; server state wins.
+   - `conflict`/`rejected` + same token (or notification) → drop pending entry; server state wins.
+   - `conflict`/`rejected` + newer token → keep the newer optimistic entity and pending entry, rebase `base_version`/mutation onto the authoritative server version (or `null` if the entity is absent), and push the newer edit on the next pass.
 3. Apply response arrays and `response.settings` unless an outbox entry remains for that entity key.
-4. For conflict/rejected results whose entity is absent from response arrays, delete the local entity (server does not have it; a settings rejection without authoritative settings clears the cached singleton).
+4. For conflict/rejected results whose entity is absent from response arrays, delete the local entity (server does not have it) unless a newer pending outbox entry is preserved for that entity; a settings rejection without authoritative settings clears the cached singleton.
 5. Diff old vs new maps, write only changed entries/deletes + outbox + meta (`cursor`, `last_synced_at`) in one IndexedDB readwrite transaction.
 6. Update signals; await IDB completion.
 
@@ -260,7 +261,7 @@ Completion and label-added rules execute inside the direct write transaction (`u
 - **Recurrence is calendar-simple.** Daily = +24h, weekly = +7d, monthly = `checked_add_months(1)` (day clamping per chrono); next dates are always after both the previous base and now.
 - **No offline shell in dev mode.** Service worker is disabled under `isDevMode`; test offline reload with the production build served over HTTP(S) (not `file://`).
 - **API base URL is `/api`.** Dev uses `proxy.conf.json`; production needs a reverse proxy/static host forwarding `/api`.
-- **Axum JSON/query extractor rejections** (malformed JSON, wrong query type) occur before handlers and return Axum's default 400/422 body rather than `ApiError`; valid requests use the documented error schema.
+- **API extractor errors** (malformed JSON, wrong query/body types, missing/unsupported Content-Type, oversized bodies) are wrapped by `ApiJson`/`ApiQuery` and return the documented `ApiError` JSON; `SyncMutation` entries are parsed individually so one malformed mutation is `rejected` without aborting the batch.
 
 ## Adding future clients
 

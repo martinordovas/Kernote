@@ -43,6 +43,6 @@ If the test says `openapi.json is stale`, rerun `./scripts/generate-contract.sh`
 ## Rules
 
 - Timestamps are UTC RFC 3339; DB strings are normalized with `util::ts(...)` (ms + `Z`).
-- Error responses use `AppError` (JSON `{ code, message }`).
+- Error responses use `AppError` (JSON `{ code, message }`). Use `ApiJson<T>`/`ApiQuery<T>` from `routes/mod.rs` for extractors so malformed JSON/query rejections also return `ApiError` JSON; `POST /api/sync` parses each mutation independently so one malformed mutation is `rejected` instead of failing the batch.
 - Do not remove or rename existing JSON fields/endpoints without a migration/compat plan; offline clients rely on them.
 - Sync contract changes must update `docs/sync-and-rules.md` and both Rust + web sync tests.
