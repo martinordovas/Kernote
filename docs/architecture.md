@@ -194,7 +194,7 @@ Completion and label-added rules execute inside the direct write transaction (`u
 ### Local actions
 
 - `createItem`/`replaceItem`/`deleteItem`, convenience actions `toggleDone`, `togglePin`, `toggleChecklistEntry`, `setArchived`. Creating/editing normalizes locally, sets `version: 0` for new items (server version otherwise), updates `updated_at`, and queues `upsert_item` with `base_version` from the existing outbox entry or the item's server version (`null` for new).
-- Deleting a never-synced entity hard-removes it and cancels its outbox entry. Deleting a synced entity writes a local tombstone and queues `delete_item` with the stored base version.
+- Deleting any entity writes a local tombstone and queues `delete_item`/`delete_rule` with the stored base version, or `base_version: null` for never-acknowledged creates (the server treats this as an idempotent delete, preventing resurrection after a lost create response).
 - Rule actions mirror items (`createRule`, `updateRule`, `toggleRuleEnabled`, `deleteRule`).
 - Notifications mark read/unread locally and queue `mark_notification_read`; mark-all loops the unread list (each entry coalesces independently).
 - `setSettings(theme, accent)` updates cached `UserSettings` in meta and queues/coalesces `upsert_settings` with the server `base_version` (or `null` for local-only settings). On sign-in, `adoptLocalDataForAccount()` also seeds the local device preferences with `base_version: null`; strict server conflict resolution lets existing account settings win.
