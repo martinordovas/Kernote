@@ -23,6 +23,7 @@
 ## 📬 Email & Mailpit
 
 - Local default: plain SMTP on `127.0.0.1:1025`, web inbox `http://127.0.0.1:8026` (`docker compose up -d mailpit`).
+- Confirmation emails are `multipart/alternative`: a branded HTML version (Kernote header, CTA button, fallback link, feature summary) plus a plain-text fallback.
 - Confirmation links: `${KERNOTE_PUBLIC_URL}/verify-email#token=...` — token in URL fragment, single-use, hashed in SQLite, 24h expiry, removed from address bar on load.
 - If mail delivery fails, registration still succeeds; use **Resend confirmation email** in the account dialog (surfaces 503 on delivery failure).
 - Plain unauthenticated SMTP only for now; a TLS/auth relay is not supported yet.
