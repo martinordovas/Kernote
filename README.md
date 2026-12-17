@@ -43,6 +43,7 @@ cargo run -p kernote-server
 cd web && npm install && npm start
 
 # 4. Native desktop client (optional, needs GTK4 + libadwaita dev packages)
+./scripts/install-desktop.sh   # installs app entry + icon for GNOME, then launch "Kernote"
 cargo run -p kernote-desktop
 ```
 

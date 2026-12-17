@@ -41,6 +41,8 @@ fn main() -> gtk::glib::ExitCode {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .try_init();
+    gtk::glib::set_prgname(Some("org.kernote.Kernote"));
+    gtk::glib::set_application_name("Kernote");
     let _ = adw::init();
     let app = adw::Application::builder()
         .application_id("org.kernote.Kernote")
@@ -136,6 +138,7 @@ fn build_ui(app: &adw::Application) {
         .width_request(980)
         .height_request(540)
         .build();
+    window.set_icon_name(Some("org.kernote.Kernote"));
 
     let stack = adw::ViewStack::new();
     let search = Rc::new(RefCell::new(String::new()));

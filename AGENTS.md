@@ -10,6 +10,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 ./scripts/generate-contract.sh                 # regenerate openapi.json + web/src/app/core/api.types.ts
 docker compose up -d mailpit                   # local SMTP 1025 + inbox http://127.0.0.1:8026
 cargo run -p kernote-server                    # API on 127.0.0.1:8787, DB kernote.db
+./scripts/install-desktop.sh                   # install GNOME entry/icon for the desktop app
 cargo run -p kernote-desktop                   # native GTK4/libadwaita client (needs GTK deps; see docs/desktop.md)
 cd web && npm start                            # Angular dev server on 4300 with /api proxy
 cd web && npm test && npm run build            # vitest + production build

@@ -43,11 +43,27 @@ System dependencies (Debian/Ubuntu):
 sudo apt-get install -y build-essential pkg-config libgtk-4-dev libadwaita-1-dev libdbus-1-dev
 ```
 
+Install the desktop entry + icon for your user (recommended):
+
+```bash
+./scripts/install-desktop.sh
+```
+
+This builds the release binary, installs `kernote-desktop` into `~/.local/bin`, and installs `org.kernote.Kernote.desktop`, the SVG app icon, and the AppStream metainfo into `~/.local/share`. GNOME Shell resolves the app name and dock icon from those installed XDG resources, so running the raw binary from `target/debug` without installing them shows `org.kernote.Kernote` and a generic gear icon. After installation, launch **Kernote** from the app grid or with `gtk-launch org.kernote.Kernote`; `cargo run -p kernote-desktop` also picks up the installed name/icon.
+
 Run against a local API:
 
 ```bash
 cargo run -p kernote-server          # http://127.0.0.1:8787
 cargo run -p kernote-desktop
+```
+
+Useful installer options:
+
+```bash
+./scripts/install-desktop.sh --help
+./scripts/install-desktop.sh --prefix /tmp/kernote-test --binary target/debug/kernote-desktop --no-build
+./scripts/install-desktop.sh --uninstall
 ```
 
 Production build:

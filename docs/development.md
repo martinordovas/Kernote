@@ -44,6 +44,7 @@ Kernote/
 cargo test --workspace                         # core + server + desktop-core tests (includes contract freshness)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
+./scripts/install-desktop.sh                   # install GNOME entry/icon (fixes dock name/icon)
 cargo run -p kernote-desktop                   # native libadwaita client
 ./scripts/generate-contract.sh                 # regenerate openapi.json + web/src/app/core/api.types.ts
 
