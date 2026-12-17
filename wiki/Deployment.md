@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
   F["feature/*"] -->|PR + CI| D["develop"]
-  D -->|cut release| R["release/1.0.0"]
+  D -->|cut release| R["release/X.Y.Z"]
   R -->|CI + deploy| P["🚀 preprod<br/>pre.kernote.org"]
   R -->|merge| M["main"]
   M -->|CI + deploy| PROD["🏭 production<br/>(when configured)"]
@@ -56,7 +56,7 @@ Settings → Environments → **New environment** → `preprod`:
 
 ```bash
 sudo mkdir -p /opt/kernote-preprod
-sudo git clone -b release/1.0.0 https://github.com/martinordovas/Kernote.git /opt/kernote-preprod/repo
+sudo git clone https://github.com/martinordovas/Kernote.git /opt/kernote-preprod/repo
 sudo /opt/kernote-preprod/repo/scripts/deploy-preprod.sh
 ```
 
@@ -66,7 +66,7 @@ Cloudflare Tunnel: public hostname `pre.kernote.org` → service `http://127.0.0
 
 | Step | Details |
 | :--- | :--- |
-| 1. Source | `git fetch` + hard reset to `origin/<branch>` (`--branch`, default `release/1.0.0`) |
+| 1. Source | Auto-detects newest `release/X.Y.Z` on origin (or uses `--branch`), then `git fetch` + hard reset to `origin/<branch>` |
 | 2. Dependencies | Installs packages, Rust via rustup and Node.js 24 LTS if missing |
 | 3. Build | `cargo build --release -p kernote-server`; `npm ci && npm run build` |
 | 4. Config | Preserves `/etc/kernote-preprod.env`; writes systemd units + Nginx config + security headers snippet |
@@ -78,8 +78,9 @@ Cloudflare Tunnel: public hostname `pre.kernote.org` → service `http://127.0.0
 Manual deploy on the server:
 
 ```bash
-sudo /opt/kernote-preprod/repo/scripts/deploy-preprod.sh --branch release/1.0.0
-# --no-pull to build the current checkout without git fetch/reset
+sudo /opt/kernote-preprod/repo/scripts/deploy-preprod.sh
+# auto-detects newest release/X.Y.Z; override with --branch release/1.1.0
+# --no-pull builds the current checkout without git fetch/reset
 ```
 
 ## 🗂️ Server paths

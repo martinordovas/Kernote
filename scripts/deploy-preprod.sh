@@ -2,7 +2,7 @@
 # One-script preprod deployment for Kernote (runs on the server itself).
 #
 # What it does on every run:
-#   1. Pulls the latest gitflow release branch (release/1.0.0) from origin.
+#   1. Pulls the latest gitflow release/X.Y.Z branch from origin (or --branch).
 #   2. Installs system packages, Rust and Node.js 24 LTS if missing.
 #   3. Builds the Rust API and the Angular production frontend.
 #   4. Installs/refreshes systemd services for the API and local Mailpit.
@@ -11,7 +11,7 @@
 #
 # First setup on the server (as root):
 #   sudo mkdir -p /opt/kernote-preprod
-#   sudo git clone -b release/1.0.0 https://github.com/martinordovas/Kernote.git /opt/kernote-preprod/repo
+#   sudo git clone https://github.com/martinordovas/Kernote.git /opt/kernote-preprod/repo
 #   sudo /opt/kernote-preprod/repo/scripts/deploy-preprod.sh
 #
 # Update later (on the server):
@@ -19,7 +19,7 @@
 #
 # Options:
 #   --no-pull          Build the current checkout without fetching/resetting git.
-#   --branch <branch>  Git branch to deploy (default: release/1.0.0).
+#   --branch <branch>  Git branch to deploy (default: highest release/X.Y.Z on origin).
 #
 # Cloudflare Tunnel:
 #   Public hostname: pre.kernote.org
@@ -36,7 +36,7 @@ set -euo pipefail
 
 # ---- Configuration ---------------------------------------------------------
 DOMAIN="pre.kernote.org"
-BRANCH="release/1.0.0"
+BRANCH=""
 APP_DIR="/opt/kernote-preprod"
 DATA_DIR="/var/lib/kernote-preprod"
 ENV_FILE="/etc/kernote-preprod.env"
@@ -81,9 +81,10 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "Run this script as root: sudo $0"
 command -v systemctl >/dev/null 2>&1 || die "systemd is required on this server."
 command -v git >/dev/null 2>&1 || die "git is required on this server."
-[ -n "$BRANCH" ] || die "Branch name cannot be empty."
-git check-ref-format --branch "$BRANCH" >/dev/null 2>&1 \
-  || die "Invalid branch name: $BRANCH"
+if [ -n "$BRANCH" ]; then
+  git check-ref-format --branch "$BRANCH" >/dev/null 2>&1 \
+    || die "Invalid branch name: $BRANCH"
+fi
 
 # Run from a temporary copy so the git hard-reset below cannot modify the
 # script file while bash is still reading it.
@@ -103,6 +104,10 @@ fi
 
 REPO_DIR="${KERNOTE_DEPLOY_REPO:?missing repository path}"
 cd "$REPO_DIR"
+
+git_deploy() {
+  git -C "$REPO_DIR" -c safe.directory="$REPO_DIR" "$@"
+}
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.cargo/bin:${HOME:-/root}/.cargo/bin:${PATH}"
 
@@ -132,11 +137,22 @@ pkg_install() {
 }
 
 # ---- Source update ---------------------------------------------------------
-git_deploy() {
-  git -C "$REPO_DIR" -c safe.directory="$REPO_DIR" "$@"
-}
-
 if [ "$NO_PULL" -eq 0 ]; then
+  if [ -z "$BRANCH" ]; then
+    BRANCH="$(
+      git_deploy ls-remote --heads origin 'refs/heads/release/*' 2>/dev/null \
+        | awk '{print $2}' \
+        | sed 's#^refs/heads/##' \
+        | grep -E '^release/[0-9]+\.[0-9]+\.[0-9]+$' \
+        | sort -V \
+        | tail -n 1 \
+        || true
+    )"
+    [ -n "$BRANCH" ] || die "No release/X.Y.Z branch found on origin; pass --branch <branch>."
+    git check-ref-format --branch "$BRANCH" >/dev/null 2>&1 \
+      || die "Invalid release branch name: $BRANCH"
+    log "Auto-detected release branch: ${BRANCH}"
+  fi
   log "Updating source from origin/${BRANCH}"
   git_deploy fetch origin "$BRANCH"
   git_deploy checkout -f -B "$BRANCH" "origin/${BRANCH}"
