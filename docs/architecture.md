@@ -181,7 +181,7 @@ Completion and label-added rules execute inside the direct write transaction (`u
 | `browser-notification.service.ts` | Opt-in Web Notifications API bridge: permission signal, `enable()`, `sendTest()`, and an effect that shows native notifications for fresh unread notifications arriving via sync (service worker `showNotification` with `new Notification` fallback). |
 | `kernote-store.ts` | Signals + optimistic actions + outbox coalescing + `applySync(response, pushed)`. |
 | `sync.service.ts` | Single-flight sync loop, 350ms debounce after local mutations, 15s visible-tab poll, focus/visibility/online triggers, exponential retry (2s→30s cap), cursor-ahead auto full-resync. |
-| `item-utils.ts` | Normalization mirroring Rust validation, local datetime input helpers, schedule anchors, action/trigger helpers. All display formatting and rule summaries live in `I18nService`. |
+| `item-utils.ts` | Normalization mirroring Rust validation (including code-point truncation and well-formed Unicode sanitization), local datetime input helpers, schedule anchors, action/trigger helpers. All display formatting and rule summaries live in `I18nService`. |
 | `editor.service.ts` | Global item editor state (`openNew(prefill)`, `openEdit(item snapshot)`, `close()`). |
 
 ### IndexedDB stores and signals

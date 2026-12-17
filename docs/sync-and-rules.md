@@ -161,6 +161,7 @@ interface OutboxEntry {
 ```
 
 - **Coalescing:** creating/editing the same entity replaces its entry with a new token and fresh full payload, preserving `queuedAt`. Rapid typing/checklist toggles produce one pending mutation.
+- **Unicode normalization:** `item-utils.ts` mirrors server character limits by counting Unicode code points (`Array.from`), never UTF-16 code units, so truncation cannot split a surrogate pair. `wellFormedText`/`sanitizeWellFormedDeep` replace unpaired surrogates with U+FFFD (including when hydrating persisted IndexedDB/outbox data), ensuring JSON payloads are accepted by strict parsers such as `serde_json`.
 - **Base version:** if an entry already exists, its `baseVersion` is reused (so a never-synced item keeps `null`). Otherwise it is the entity's last server `version`, or `null` for local-only entities. Optimistic local items keep `version: 0` until the server acknowledges.
 - **Deletes:** a local tombstone is always written and the outbox entry becomes `delete_item`/`delete_rule` with the entry's base version — discarding any queued upsert. When `baseVersion` is `null` (never-synced or create response lost), the server treats the delete as idempotent: it deletes the entity if it exists and returns an applied no-op when missing, so a create whose response was lost cannot resurrect the entity. (Guest-mode outbox entries are dropped during `adoptLocalDataForAccount()` because local tombstones are excluded from account adoption.)
 - **Notifications** use `baseVersion: null`; their mutation is just `mark_notification_read`.

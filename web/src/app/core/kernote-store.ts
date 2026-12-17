@@ -22,6 +22,7 @@ import {
   normalizeRuleWrite,
   optimisticItemFromWrite,
   optimisticRuleFromWrite,
+  sanitizeWellFormedDeep,
   writeFromItem,
   writeFromRule,
 } from './item-utils';
@@ -105,10 +106,12 @@ export class KernoteStore {
       this.persistenceAvailable.set(available);
       if (available) {
         const loaded = await this.db.loadAll();
-        this._items.set(loaded.items);
-        this._rules.set(loaded.rules);
-        this._notifications.set(loaded.notifications);
-        const outbox = [...loaded.outbox].sort((a, b) => a.queuedAt - b.queuedAt);
+        this._items.set(sanitizeWellFormedDeep(loaded.items));
+        this._rules.set(sanitizeWellFormedDeep(loaded.rules));
+        this._notifications.set(sanitizeWellFormedDeep(loaded.notifications));
+        const outbox = sanitizeWellFormedDeep(
+          [...loaded.outbox].sort((a, b) => a.queuedAt - b.queuedAt),
+        );
         this._outbox.set(outbox);
         this._cursor.set(loaded.cursor);
         this._lastSyncedAt.set(loaded.lastSyncedAt);

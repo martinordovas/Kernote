@@ -35,6 +35,7 @@ import {
   normalizeItemWrite,
   parseLabels,
   toLocalInput,
+  truncateChars,
   writeFromItem,
 } from '../../core/item-utils';
 import { KernoteStore } from '../../core/kernote-store';
@@ -317,7 +318,7 @@ export class ItemEditorComponent implements OnInit, OnDestroy {
   }
 
   protected addChecklistItem(): void {
-    const text = cleanSingleLine(this.newChecklistText()).slice(0, 500);
+    const text = truncateChars(cleanSingleLine(this.newChecklistText()), 500);
     if (!text) return;
     if (this.checklist().length >= MAX_CHECKLIST_ENTRIES) {
       this.error.set(this.i18n.t('itemEditor.errorChecklistMax', { max: MAX_CHECKLIST_ENTRIES }));
@@ -365,7 +366,7 @@ export class ItemEditorComponent implements OnInit, OnDestroy {
     }
 
     let checklist = [...this.checklist()];
-    const pendingChecklist = cleanSingleLine(this.newChecklistText()).slice(0, 500);
+    const pendingChecklist = truncateChars(cleanSingleLine(this.newChecklistText()), 500);
     if (pendingChecklist) {
       if (checklist.length >= MAX_CHECKLIST_ENTRIES) {
         this.error.set(this.i18n.t('itemEditor.errorChecklistMax', { max: MAX_CHECKLIST_ENTRIES }));
@@ -374,7 +375,7 @@ export class ItemEditorComponent implements OnInit, OnDestroy {
       checklist = [...checklist, { id: newId(), text: pendingChecklist, done: false }];
     }
     checklist = checklist
-      .map((entry) => ({ ...entry, text: cleanSingleLine(entry.text).slice(0, 500) }))
+      .map((entry) => ({ ...entry, text: truncateChars(cleanSingleLine(entry.text), 500) }))
       .filter((entry) => entry.text.length > 0);
 
     const labelColors: Record<string, LabelColor> = {};

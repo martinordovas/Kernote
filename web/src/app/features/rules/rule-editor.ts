@@ -30,9 +30,12 @@ import { I18nService, type MessageKey } from '../../core/i18n.service';
 import {
   MAX_LABELS,
   actionRequiresSource,
+  cleanBody,
   cleanLabel,
   cleanSingleLine,
+  codePointLength,
   parseLabels,
+  wellFormedText,
 } from '../../core/item-utils';
 import { KernoteStore } from '../../core/kernote-store';
 import { IconComponent } from '../../ui/icon';
@@ -308,9 +311,9 @@ export class RuleEditorComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private buildWrite(): RuleWrite {
-    const name = cleanSingleLine(this.name());
+    const name = wellFormedText(cleanSingleLine(this.name()));
     if (!name) throw new Error(this.i18n.t('ruleEditor.errorNameRequired'));
-    if (name.length > 120) throw new Error(this.i18n.t('ruleEditor.errorNameMax'));
+    if (codePointLength(name) > 120) throw new Error(this.i18n.t('ruleEditor.errorNameMax'));
 
     const trigger = this.buildTrigger();
     const condition = trigger.type === 'schedule' ? {} : this.buildCondition();
@@ -353,7 +356,7 @@ export class RuleEditorComponent implements OnInit, AfterViewInit, OnDestroy {
     if (hasReminder !== '') condition.has_reminder = hasReminder === 'true';
     const label = cleanLabel(this.condLabel());
     if (label) condition.label = label;
-    const text = cleanSingleLine(this.condTitle());
+    const text = wellFormedText(cleanSingleLine(this.condTitle()));
     if (text) condition.title_contains = text;
     return condition;
   }
@@ -372,8 +375,8 @@ export class RuleEditorComponent implements OnInit, AfterViewInit, OnDestroy {
         return { type: 'reschedule', due_in_minutes: due, remind_in_minutes: remind };
       }
       case 'clone_item': {
-        const title = cleanSingleLine(this.cloneTitle());
-        if (title.length > 200) {
+        const title = wellFormedText(cleanSingleLine(this.cloneTitle()));
+        if (codePointLength(title) > 200) {
           throw new Error(this.i18n.t('ruleEditor.errorCloneTitleMax'));
         }
         return {
@@ -387,13 +390,13 @@ export class RuleEditorComponent implements OnInit, AfterViewInit, OnDestroy {
         };
       }
       case 'create_item': {
-        const title = cleanSingleLine(this.createTitle());
+        const title = wellFormedText(cleanSingleLine(this.createTitle()));
         if (!title) throw new Error(this.i18n.t('ruleEditor.errorCreateTitle'));
-        if (title.length > 200) {
+        if (codePointLength(title) > 200) {
           throw new Error(this.i18n.t('ruleEditor.errorCreateTitleMax'));
         }
-        const body = this.createBody().trim();
-        if (body.length > 20_000) {
+        const body = wellFormedText(cleanBody(this.createBody()));
+        if (codePointLength(body) > 20_000) {
           throw new Error(this.i18n.t('ruleEditor.errorCreateBodyMax'));
         }
         const labels = parseLabels(this.createLabelsText());
@@ -430,8 +433,8 @@ export class RuleEditorComponent implements OnInit, AfterViewInit, OnDestroy {
         }
         return { type: 'pin' };
       case 'notify': {
-        const message = this.notifyMessage().trim();
-        if (message.length > 500) {
+        const message = wellFormedText(this.notifyMessage()).trim();
+        if (codePointLength(message) > 500) {
           throw new Error(this.i18n.t('ruleEditor.errorNotifyMax'));
         }
         return { type: 'notify', message: message || null };

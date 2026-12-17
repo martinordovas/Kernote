@@ -71,8 +71,66 @@ export function newId(): string {
   });
 }
 
+/**
+ * Replace unpaired UTF-16 surrogates with U+FFFD so every JavaScript string
+ * serializes to JSON syntax that strict parsers (serde_json) accept.
+ */
+export function wellFormedText(value: string): string {
+  let output = '';
+  let lastIndex = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = index + 1 < value.length ? value.charCodeAt(index + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        index += 1;
+        continue;
+      }
+      output += `${value.slice(lastIndex, index)}\uFFFD`;
+      lastIndex = index + 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      output += `${value.slice(lastIndex, index)}\uFFFD`;
+      lastIndex = index + 1;
+    }
+  }
+  return lastIndex === 0 ? value : output + value.slice(lastIndex);
+}
+
+/** Count Unicode code points the way Rust's `str::chars().count()` does. */
+export function codePointLength(value: string): number {
+  return Array.from(wellFormedText(value)).length;
+}
+
+/**
+ * Truncate to `max` Unicode code points (not UTF-16 code units), never
+ * splitting a surrogate pair, and ensure the result is well formed.
+ */
+export function truncateChars(value: string, max: number): string {
+  const cleaned = wellFormedText(value);
+  if (cleaned.length <= max) return cleaned;
+  const chars = Array.from(cleaned);
+  if (chars.length <= max) return cleaned;
+  return chars.slice(0, max).join('');
+}
+
+/** Recursively normalize all strings in a persisted JSON-like value. */
+export function sanitizeWellFormedDeep<T>(value: T): T {
+  if (typeof value === 'string') return wellFormedText(value) as T;
+  if (Array.isArray(value)) {
+    return value.map((entry) => sanitizeWellFormedDeep(entry)) as T;
+  }
+  if (value && typeof value === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      result[key] = sanitizeWellFormedDeep(entry);
+    }
+    return result as T;
+  }
+  return value;
+}
+
 export function cleanLabel(raw: string): string {
-  return raw.trim().replace(/^#+/, '').replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL_LENGTH);
+  return truncateChars(cleanSingleLine(raw).replace(/^#+/, '').trim(), MAX_LABEL_LENGTH);
 }
 
 /** Parse a comma-separated label input into normalized, unique, sorted labels. */
@@ -166,18 +224,18 @@ export function nextLocalReminderForWeekdays(
 }
 
 export function cleanSingleLine(raw: string): string {
-  return raw.split(/\s+/).filter(Boolean).join(' ');
+  return wellFormedText(raw).split(/\s+/).filter(Boolean).join(' ');
 }
 
 export function cleanBody(raw: string): string {
-  return raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  return wellFormedText(raw).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
 }
 
 export function normalizeChecklist(entries: ChecklistEntry[]): ChecklistEntry[] {
   return entries
     .map((entry) => ({
       id: entry.id || newId(),
-      text: cleanSingleLine(entry.text).slice(0, 500),
+      text: truncateChars(cleanSingleLine(entry.text), 500),
       done: Boolean(entry.done),
     }))
     .filter((entry) => entry.text.length > 0)
@@ -189,8 +247,8 @@ export function normalizeChecklist(entries: ChecklistEntry[]): ChecklistEntry[] 
  * server will persist. Mirrors `crates/core/src/validation.rs`.
  */
 export function normalizeItemWrite(write: ItemWrite): ItemWrite {
-  const title = write.title ? cleanSingleLine(write.title).slice(0, MAX_TITLE_LENGTH) : '';
-  const body = write.body ? cleanBody(write.body).slice(0, MAX_BODY_LENGTH) : '';
+  const title = write.title ? truncateChars(cleanSingleLine(write.title), MAX_TITLE_LENGTH) : '';
+  const body = write.body ? truncateChars(cleanBody(write.body), MAX_BODY_LENGTH) : '';
   // Preserve the first spelling of case-insensitively duplicated labels, then
   // sort like the server validation does.
   const seenLabels = new Set<string>();
@@ -316,7 +374,7 @@ export function normalizeRuleWrite(write: RuleWrite): RuleWrite {
   return {
     name: cleanSingleLine(write.name),
     enabled: write.enabled ?? true,
-    config: structuredClone(write.config),
+    config: sanitizeWellFormedDeep(structuredClone(write.config)),
   };
 }
 
