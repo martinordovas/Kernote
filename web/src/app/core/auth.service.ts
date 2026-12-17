@@ -204,6 +204,9 @@ export class AuthService {
         return this.i18n.t('auth.errorEmailExists');
       }
       if (error.status === 401) return this.i18n.t('auth.errorInvalidCredentials');
+      if (error.status === 429 || error.code === 'rate_limited') {
+        return this.i18n.t('auth.errorRateLimited');
+      }
       if (error.status === 503 || error.code === 'email_delivery_failed') {
         return this.i18n.t('auth.errorEmailSendFailed');
       }

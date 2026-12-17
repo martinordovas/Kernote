@@ -137,6 +137,12 @@ describe('AuthService session expiry', () => {
     expect(localStorage.getItem(PENDING_REAUTH_KEY)).toContain(USER_ONE.id);
   });
 
+  it('maps rate-limit errors to a localized auth message', () => {
+    const auth = TestBed.inject(AuthService);
+    const message = auth.errorMessage(new ApiRequestError(429, 'rate_limited', 'too many'));
+    expect(message).toContain('Too many attempts');
+  });
+
   it('adopts guest data on a normal first sign-in and clears it on explicit logout', async () => {
     const auth = TestBed.inject(AuthService);
     api.login.mockResolvedValue(authResponse(USER_TWO));

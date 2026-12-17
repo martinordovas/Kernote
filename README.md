@@ -99,7 +99,7 @@ cargo run -p kernote-server
 
 - API: `http://127.0.0.1:8787`
 - OpenAPI document: `http://127.0.0.1:8787/api/openapi.json`
-- Mailpit inbox: `http://127.0.0.1:8026` — every account registration sends a “Confirm your Kernote account” email whose link opens `http://localhost:4300/verify-email?token=...`.
+- Mailpit inbox: `http://127.0.0.1:8026` — every account registration sends a “Confirm your Kernote account” email whose link opens `http://localhost:4300/verify-email#token=...` (the token stays in the URL fragment so it is never sent to servers or written to access logs).
 - Database: `./kernote.db` (SQLite, WAL mode; created and migrated automatically). Existing `kerno.db` files are picked up automatically when `kernote.db` does not exist yet.
 - Health check: `curl http://127.0.0.1:8787/api/health`
 
@@ -115,9 +115,10 @@ Environment variables:
 | `KERNOTE_SMTP_PORT` | `1025` | SMTP port (Mailpit default) |
 | `KERNOTE_SMTP_FROM` | `Kernote <no-reply@kernote.local>` | Sender address |
 | `KERNOTE_PUBLIC_URL` | `http://localhost:4300` | Web app base URL used in confirmation links |
+| `KERNOTE_CORS_ORIGINS` | unset | Comma-separated exact browser origins allowed to call the API cross-origin; leave unset for same-origin production |
 | `RUST_LOG` | `kernote_server=info,tower_http=info` | Tracing filter |
 
-The built-in mail client speaks plain unauthenticated SMTP, which is what Mailpit exposes locally. Registration still succeeds if mail delivery fails (the error is logged); the signed-in account dialog shows a “Confirm your email” notice with a resend action, which reports delivery failures. Confirmation links use single-use, hashed 24-hour tokens stored in SQLite; existing accounts are grandfathered as confirmed by migration `0004_email_verification.sql`. Sign-in is not blocked while an email is unconfirmed.
+The built-in mail client speaks plain unauthenticated SMTP, which is what Mailpit exposes locally. Registration still succeeds if mail delivery fails (the error is logged); the signed-in account dialog shows a “Confirm your email” notice with a resend action, which reports delivery failures. Confirmation links use single-use, hashed 24-hour tokens stored in SQLite; existing accounts are grandfathered as confirmed by migration `0004_email_verification.sql`. Sign-in is not blocked while an email is unconfirmed. Auth endpoints use an in-memory sliding-window limiter keyed by client IP (`X-Forwarded-For`/`X-Real-IP`) and account, returning `429` with `ApiError` and `Retry-After` (defaults per 15 minutes: login 10 per account/30 per IP, register 10 per IP, verify 30 per IP, resend 3 per account/10 per IP). Login performs a dummy Argon2 check for unknown emails so timing does not reveal whether an account exists; duplicate-email registration still returns `409` as an explicitly documented enumeration trade-off (registration auto-signs-in and is rate-limited).
 
 Legacy `KERNO_*` environment variable names are still accepted as fallbacks. Browser preferences/sessions and the local IndexedDB are migrated once from their legacy `kerno` keys/name to `kernote`.
 
@@ -143,14 +144,15 @@ npm run build
 
 Serve `web/dist/web/browser` with any static host that:
 1. falls back to `index.html` for client-side routes (`/notes`, `/due`, `/labels`, `/rules`, `/verify-email`);
-2. forwards `/api/*` to the Kernote server.
+2. forwards `/api/*` to the Kernote server;
+3. sets security headers (CSP with `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, nosniff, frame-ancestors/X-Frame-Options, Referrer-Policy, Permissions-Policy, HSTS); `scripts/deploy-preprod.sh` generates the reference Nginx snippet.
 
 The production build registers an Angular service worker (`ngsw-worker.js`) that precaches only the app shell (HTML, JS, CSS, manifest, and bundled DM Sans `.woff2` files under `/fonts/`). IndexedDB holds the data, and `/api/**` is never cached by the worker, so the app opens offline (with its fonts) and queues changes until the server is reachable again. Sync status, pending counts, last-sync time, errors, and the manual “Sync now” button live in **Settings**.
 
 ### Language dictionary & dark mode
 
 - All UI text is referenced through `I18nService.t(...)`; keys are compile-time checked against `web/src/app/i18n/en.json`. Route titles are dictionary keys resolved by `KernoteTitleStrategy`.
-- `ThemeService` defaults to `system`: CSS uses `light-dark()` with `color-scheme: light dark`, so `prefers-color-scheme` switches the Material 3 palette automatically. The Settings Appearance card lets you override System/Light/Dark per device (`localStorage` key `kernote.theme`); a tiny inline script in `index.html` applies the override before first paint.
+- `ThemeService` defaults to `system`: CSS uses `light-dark()` with `color-scheme: light dark`, so `prefers-color-scheme` switches the Material 3 palette automatically. The Settings Appearance card lets you override System/Light/Dark per device (`localStorage` key `kernote.theme`); the external `web/public/theme-init.js` script loaded from `index.html` applies the override before first paint without requiring inline-script CSP exceptions.
 - Colors, typography, radii, and elevation are semantic Material tokens in `web/src/styles.css` (`surface*`, `on-surface*`, `primary*`, `secondary-container`, `error*`, `outline*`, `elevation-*`); components use those tokens rather than fixed light/dark colors.
 
 ### Debug in VS Code
@@ -241,7 +243,7 @@ The web client only uses `/api/sync`; the remaining REST endpoints (`/api/items`
 - **Optimistic concurrency with server-wins conflicts.** Each entity has a `version`. Offline edits carry the last server version they saw; a mismatch returns `conflict` plus the authoritative server entity, which replaces local optimistic state. This avoids silent overwrites across devices at the cost of discarding the conflicting local edit. Single-user concurrent edits are rare; deterministic convergence is prioritized.
 - **No recursive automations.** Rule actions never fire completion or label-added triggers, so rules cannot loop. The scheduler dedupes firings with `rule_runs` and `notifications.dedupe_key`.
 - **Simple built-in recurrence.** `none | daily | weekly | monthly`. Completing a recurring item leaves it completed and creates the next open occurrence; missing RRULE support is deliberate for phase one.
-- **Optional accounts with bearer sessions and email confirmation.** Guests stay local-only (nothing anonymous is written to the server). Register/login from the navbar; passwords are hashed with Argon2, session tokens are stored hashed in SQLite with a 30-day expiry, and every item/rule/notification/change-log/rule-run row is scoped by `user_id`. Registration emails a single-use 24-hour confirmation link through SMTP (Mailpit locally); confirmation status and resend live in the account dialog. Bind to localhost (default) or a trusted personal network; do not expose the server publicly without TLS/reverse-proxy hardening.
+- **Optional accounts with bearer sessions and email confirmation.** Guests stay local-only (nothing anonymous is written to the server). Register/login from the navbar; passwords are hashed with Argon2, session tokens are stored hashed in SQLite with a 30-day expiry, and every item/rule/notification/change-log/rule-run row is scoped by `user_id`. Registration emails a single-use 24-hour confirmation link through SMTP (Mailpit locally); confirmation status and resend live in the account dialog. Auth endpoints are rate-limited in memory and return `429` + `Retry-After` when throttled. Bind to localhost (default) or a trusted personal network; do not expose the server publicly without TLS/reverse-proxy hardening.
 
 ## Phase 1 scope
 

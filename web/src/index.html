@@ -10,19 +10,7 @@
     />
     <meta name="theme-color" content="#f4f6f2" />
     <meta name="description" content="Kernote" />
-    <script>
-      try {
-        const theme = localStorage.getItem('kernote.theme') ?? localStorage.getItem('kerno.theme');
-        if (theme === 'light' || theme === 'dark') {
-          document.documentElement.dataset.theme = theme;
-        }
-        const accent =
-          localStorage.getItem('kernote.accent') ?? localStorage.getItem('kerno.accent');
-        if (accent === 'blue' || accent === 'violet' || accent === 'rose' || accent === 'amber') {
-          document.documentElement.dataset.accent = accent;
-        }
-      } catch (_) {}
-    </script>
+    <script src="theme-init.js"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="apple-touch-icon" href="logo.svg" />
     <link rel="manifest" href="manifest.webmanifest" />

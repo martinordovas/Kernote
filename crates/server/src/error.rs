@@ -23,6 +23,8 @@ pub enum AppError {
     PayloadTooLarge(String),
     #[error("{0}")]
     UnsupportedMediaType(String),
+    #[error("too many requests; try again later")]
+    RateLimited { retry_after_secs: u64 },
     #[error("{0}")]
     Unauthorized(String),
     #[error("{0}")]
@@ -82,6 +84,7 @@ impl AppError {
             AppError::UnsupportedMediaType(_) => {
                 (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
             }
+            AppError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             AppError::Unauthorized(_) => (StatusCode::UNAUTHORIZED, "unauthorized"),
             AppError::EmailDelivery(_) => {
                 (StatusCode::SERVICE_UNAVAILABLE, "email_delivery_failed")
@@ -104,10 +107,22 @@ impl IntoResponse for AppError {
         if matches!(self, AppError::Internal(_)) {
             tracing::error!(error = %self, "request failed with internal error");
         }
+        let retry_after = match &self {
+            AppError::RateLimited { retry_after_secs } => Some(*retry_after_secs),
+            _ => None,
+        };
         let body = ApiError {
             code: code.to_owned(),
             message: self.message(),
         };
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if let Some(seconds) = retry_after {
+            if let Ok(value) = axum::http::HeaderValue::from_str(&seconds.to_string()) {
+                response
+                    .headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, value);
+            }
+        }
+        response
     }
 }

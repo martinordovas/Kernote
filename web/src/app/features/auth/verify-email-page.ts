@@ -8,8 +8,18 @@ import { IconComponent } from '../../ui/icon';
 
 type VerifyState = 'loading' | 'success' | 'invalid' | 'error';
 
+/** Read the token from the fragment, with a legacy query-string fallback. */
+export function extractVerificationToken(
+  fragment: string | null,
+  queryToken: string | null,
+): string {
+  const fromFragment = new URLSearchParams(fragment ?? '').get('token')?.trim();
+  if (fromFragment) return fromFragment;
+  return queryToken?.trim() ?? '';
+}
+
 /**
- * Landing page for confirmation email links (`/verify-email?token=...`).
+ * Landing page for confirmation email links (`/verify-email#token=...`).
  * Confirms the token with the API and refreshes the local session if signed in.
  */
 @Component({
@@ -26,7 +36,14 @@ export class VerifyEmailPageComponent implements OnInit {
   protected readonly errorText = signal('');
 
   async ngOnInit(): Promise<void> {
-    const token = this.route.snapshot.queryParamMap.get('token')?.trim() ?? '';
+    const snapshot = this.route.snapshot;
+    const token = extractVerificationToken(snapshot.fragment, snapshot.queryParamMap.get('token'));
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.hash = '';
+      url.searchParams.delete('token');
+      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}`);
+    }
     if (!token) {
       this.state.set('invalid');
       return;

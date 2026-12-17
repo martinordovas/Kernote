@@ -372,6 +372,7 @@
   "auth.errorPasswordRequired": "Enter your password.",
   "auth.errorPasswordShort": "Password must be at least 8 characters.",
   "auth.errorInvalidCredentials": "Incorrect email or password.",
+  "auth.errorRateLimited": "Too many attempts. Please wait a moment and try again.",
   "auth.errorEmailExists": "An account with this email already exists.",
   "auth.errorGeneric": "Something went wrong. Please try again.",
   "auth.errorSignOutPending": "{{count}} changes could not be synced yet. Try again before signing out.",

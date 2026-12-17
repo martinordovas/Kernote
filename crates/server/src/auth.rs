@@ -1,6 +1,8 @@
 //! Optional accounts: password hashing, bearer sessions, and the request
 //! extractor used by every protected route.
 
+use std::sync::OnceLock;
+
 use argon2::password_hash::SaltString;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::extract::FromRequestParts;
@@ -18,12 +20,14 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::mail::Mailer;
+use crate::rate_limit::RateLimiter;
 use crate::util::ts;
 use crate::AppState;
 
 const SESSION_DAYS: i64 = 30;
 const VERIFICATION_HOURS: i64 = 24;
 const INVALID_CREDENTIALS: &str = "invalid email or password";
+const DUMMY_PASSWORD: &str = "kernote-dummy-password";
 
 /// Authenticated caller resolved from `Authorization: Bearer <token>`.
 #[derive(Debug, Clone)]
@@ -73,6 +77,12 @@ fn hash_password(password: &str) -> AppResult<String> {
         .map_err(|error| AppError::Internal(format!("password hashing failed: {error}")))
 }
 
+async fn hash_password_async(password: String) -> AppResult<String> {
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|error| AppError::Internal(format!("password hashing task failed: {error}")))?
+}
+
 fn verify_password(password: &str, stored_hash: &str) -> bool {
     let Ok(parsed) = PasswordHash::new(stored_hash) else {
         tracing::warn!("stored password hash could not be parsed");
@@ -81,6 +91,43 @@ fn verify_password(password: &str, stored_hash: &str) -> bool {
     Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok()
+}
+
+fn dummy_password_hash() -> &'static str {
+    static DUMMY_HASH: OnceLock<String> = OnceLock::new();
+    DUMMY_HASH.get_or_init(|| {
+        hash_password(DUMMY_PASSWORD).unwrap_or_else(|error| {
+            tracing::error!(%error, "failed to initialize dummy password hash");
+            String::new()
+        })
+    })
+}
+
+/// Precompute the dummy hash at startup so the first unknown-email login does
+/// not do extra work compared with an existing account.
+pub fn warm_dummy_password_hash() {
+    let _ = dummy_password_hash();
+}
+
+/// Run Argon2 verification even when the account does not exist, so the
+/// unknown-email and wrong-password paths perform comparable work.
+fn verify_login_password(password: &str, stored_hash: Option<&str>) -> bool {
+    match stored_hash {
+        Some(stored_hash) => verify_password(password, stored_hash),
+        None => {
+            let _ = verify_password(password, dummy_password_hash());
+            false
+        }
+    }
+}
+
+async fn verify_login_password_async(password: String, stored_hash: Option<String>) -> bool {
+    tokio::task::spawn_blocking(move || verify_login_password(&password, stored_hash.as_deref()))
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "password verification task failed");
+            false
+        })
 }
 
 fn generate_token() -> String {
@@ -133,15 +180,30 @@ async fn insert_verification_token(
 /// The account starts unverified and a confirmation link is emailed. A mail
 /// delivery failure is logged instead of failing registration so the account
 /// can request a new link later.
+///
+/// NOTE: Duplicate-email registration intentionally returns an explicit `409`
+/// because this endpoint also signs the new account in immediately; there is no
+/// safe neutral `AuthResponse` for an existing account. This is a documented
+/// account-enumeration trade-off, mitigated by the auth rate limiter and the
+/// constant-work login path above. Removing it would require moving to a
+/// neutral "check your email" registration flow.
 pub async fn register(
     pool: &SqlitePool,
     mailer: &Mailer,
     request: RegisterRequest,
+    rate_limiter: &RateLimiter,
+    client_ip: &str,
     now: DateTime<Utc>,
 ) -> AppResult<AuthResponse> {
+    rate_limiter
+        .check_register(client_ip, now)
+        .map_err(|retry_after_secs| AppError::RateLimited { retry_after_secs })?;
     let email = normalize_email(&request.email)?;
     validate_password(&request.password)?;
     let name = normalize_user_name(request.name)?;
+    // Hash before opening the transaction so Argon2 never holds the single
+    // SQLite connection or blocks an async runtime worker.
+    let password_hash = hash_password_async(request.password).await?;
 
     let mut tx = pool.begin().await?;
     let existing = sqlx::query("SELECT id FROM users WHERE email = ?")
@@ -155,7 +217,6 @@ pub async fn register(
     }
 
     let user_id = new_id();
-    let password_hash = hash_password(&request.password)?;
     sqlx::query(
         "INSERT INTO users (id, email, name, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
@@ -203,8 +264,13 @@ pub async fn register(
 pub async fn verify_email(
     pool: &SqlitePool,
     request: VerifyEmailRequest,
+    rate_limiter: &RateLimiter,
+    client_ip: &str,
     now: DateTime<Utc>,
 ) -> AppResult<()> {
+    rate_limiter
+        .check_verify_email(client_ip, now)
+        .map_err(|retry_after_secs| AppError::RateLimited { retry_after_secs })?;
     let token = request.token.trim();
     if token.is_empty() {
         return Err(AppError::Validation(
@@ -248,8 +314,13 @@ pub async fn resend_verification(
     pool: &SqlitePool,
     mailer: &Mailer,
     user_id: &str,
+    rate_limiter: &RateLimiter,
+    client_ip: &str,
     now: DateTime<Utc>,
 ) -> AppResult<()> {
+    rate_limiter
+        .check_resend_verification(client_ip, user_id, now)
+        .map_err(|retry_after_secs| AppError::RateLimited { retry_after_secs })?;
     let row = sqlx::query("SELECT email, name, email_verified_at FROM users WHERE id = ?")
         .bind(user_id)
         .fetch_optional(pool)
@@ -287,26 +358,35 @@ pub async fn resend_verification(
 pub async fn login(
     pool: &SqlitePool,
     request: LoginRequest,
+    rate_limiter: &RateLimiter,
+    client_ip: &str,
     now: DateTime<Utc>,
 ) -> AppResult<AuthResponse> {
     let email = normalize_email(&request.email)?;
+    rate_limiter
+        .check_login(client_ip, &email, now)
+        .map_err(|retry_after_secs| AppError::RateLimited { retry_after_secs })?;
     if request.password.is_empty() {
         return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
     }
-    let mut tx = pool.begin().await?;
+    // Fetch the user and run Argon2 outside any transaction/connection so
+    // concurrent requests and the scheduler are not blocked while hashing.
     let row = sqlx::query(
         "SELECT id, email, name, password_hash, email_verified_at FROM users WHERE email = ?",
     )
     .bind(&email)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(pool)
     .await?;
+    let stored_hash = match &row {
+        Some(row) => Some(row.try_get::<String, _>("password_hash")?),
+        None => None,
+    };
+    if !verify_login_password_async(request.password, stored_hash).await {
+        return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
+    }
     let Some(row) = row else {
         return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
     };
-    let stored_hash: String = row.try_get("password_hash")?;
-    if !verify_password(&request.password, &stored_hash) {
-        return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
-    }
     let user = UserPublic {
         id: row.try_get("id")?,
         email: row.try_get("email")?,
@@ -315,6 +395,7 @@ pub async fn login(
             .try_get::<Option<String>, _>("email_verified_at")?
             .is_some(),
     };
+    let mut tx = pool.begin().await?;
     let token = insert_session(&mut tx, &user.id, now).await?;
     tx.commit().await?;
     Ok(AuthResponse { token, user })
@@ -357,4 +438,18 @@ pub async fn logout(pool: &SqlitePool, token_hash: &str) -> AppResult<()> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dummy_password_hash_is_valid_and_unknown_email_verification_runs_argon2() {
+        let hash = dummy_password_hash();
+        assert!(PasswordHash::new(hash).is_ok());
+        assert!(verify_password(DUMMY_PASSWORD, hash));
+        assert!(!verify_login_password("wrong-password", None));
+        assert!(verify_login_password(DUMMY_PASSWORD, Some(hash)));
+    }
 }

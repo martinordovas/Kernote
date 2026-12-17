@@ -1,14 +1,16 @@
 //! End-to-end API tests against an in-memory SQLite database.
 
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::Router;
 use chrono::{DateTime, Duration, Utc};
 use kernote_core::{SyncRequest, SyncResponse};
 use kernote_server::automations::run_scheduler_tick;
 use kernote_server::db;
 use kernote_server::util::ts;
-use kernote_server::{build_app, AppState, Mailer};
+use kernote_server::{
+    build_app, build_app_with_origins, AppState, AuthRateLimit, Mailer, RateLimiter,
+};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tower::ServiceExt;
@@ -28,11 +30,16 @@ struct TestServer {
 
 impl TestServer {
     async fn new() -> Self {
+        Self::new_with_limiter(RateLimiter::default()).await
+    }
+
+    async fn new_with_limiter(rate_limiter: RateLimiter) -> Self {
         let pool = db::connect_in_memory().await.expect("in-memory database");
         let mailer = Mailer::memory();
         let app = build_app(AppState {
             pool: pool.clone(),
             mailer: mailer.clone(),
+            rate_limiter,
         });
         let mut server = Self {
             app,
@@ -64,9 +71,26 @@ impl TestServer {
         body: Option<Value>,
         token: Option<&str>,
     ) -> (StatusCode, Value) {
+        let (status, _headers, value) = self
+            .call_raw_with_headers(method, uri, body, token, &[])
+            .await;
+        (status, value)
+    }
+
+    async fn call_raw_with_headers(
+        &self,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+        token: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> (StatusCode, HeaderMap, Value) {
         let mut builder = Request::builder().method(method).uri(uri);
         if let Some(token) = token {
             builder = builder.header("authorization", format!("Bearer {token}"));
+        }
+        for (name, value) in extra_headers {
+            builder = builder.header(*name, *value);
         }
         let request_body = match body {
             Some(value) => {
@@ -78,6 +102,7 @@ impl TestServer {
         let request = builder.body(request_body).unwrap();
         let response = self.app.clone().oneshot(request).await.unwrap();
         let status = response.status();
+        let headers = response.headers().clone();
         let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
             .await
             .unwrap();
@@ -87,7 +112,7 @@ impl TestServer {
             serde_json::from_slice(&bytes)
                 .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
         };
-        (status, value)
+        (status, headers, value)
     }
 
     async fn call(&self, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -220,6 +245,82 @@ async fn health_and_openapi_are_served() {
     let (status, missing) = server.get("/api/nope").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(missing["code"], "not_found");
+}
+
+#[tokio::test]
+async fn cors_is_disabled_by_default_and_limited_to_configured_origins() {
+    let pool = db::connect_in_memory().await.unwrap();
+    let make_state = || AppState {
+        pool: pool.clone(),
+        mailer: Mailer::disabled(),
+        rate_limiter: RateLimiter::default(),
+    };
+
+    let app = build_app_with_origins(
+        make_state(),
+        Some("http://app.example, https://second.example, not-a-url"),
+    );
+    let allowed = Request::builder()
+        .method(Method::GET)
+        .uri("/api/health")
+        .header("origin", "http://app.example")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(allowed).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|value| value.to_str().ok()),
+        Some("http://app.example")
+    );
+
+    let disallowed = Request::builder()
+        .method(Method::GET)
+        .uri("/api/health")
+        .header("origin", "http://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(disallowed).await.unwrap();
+    assert!(response
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
+
+    let preflight = Request::builder()
+        .method(Method::OPTIONS)
+        .uri("/api/health")
+        .header("origin", "https://second.example")
+        .header("access-control-request-method", "GET")
+        .header(
+            "access-control-request-headers",
+            "authorization,content-type",
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(preflight).await.unwrap();
+    assert!(response.status().is_success());
+    assert_eq!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|value| value.to_str().ok()),
+        Some("https://second.example")
+    );
+
+    let no_cors = build_app_with_origins(make_state(), None);
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/api/health")
+        .header("origin", "http://app.example")
+        .body(Body::empty())
+        .unwrap();
+    let response = no_cors.oneshot(request).await.unwrap();
+    assert!(response
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
 }
 
 #[tokio::test]
@@ -1250,6 +1351,30 @@ async fn recurring_items_spawn_the_next_occurrence_when_completed() {
 }
 
 #[tokio::test]
+async fn password_verification_does_not_hold_the_database_connection() {
+    let server = TestServer::new().await;
+    let login = server.call_raw(
+        Method::POST,
+        "/api/auth/login",
+        Some(json!({ "email": "test@example.com", "password": "wrong-password" })),
+        None,
+    );
+    let items = async {
+        // Let the login request fetch its row and enter Argon2 verification.
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::timeout(
+            std::time::Duration::from_millis(150),
+            server.call_raw(Method::GET, "/api/items", None, Some(&server.token)),
+        )
+        .await
+        .expect("an unrelated DB request must not wait for Argon2")
+    };
+    let ((login_status, _), (items_status, _)) = tokio::join!(login, items);
+    assert_eq!(login_status, StatusCode::UNAUTHORIZED);
+    assert_eq!(items_status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn file_database_uses_wal_and_survives_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nested").join("kernote.db");
@@ -1263,6 +1388,7 @@ async fn file_database_uses_wal_and_survives_reopen() {
     let app = build_app(AppState {
         pool: pool.clone(),
         mailer: Mailer::disabled(),
+        rate_limiter: RateLimiter::default(),
     });
     let register = Request::builder()
         .method(Method::POST)
@@ -1409,6 +1535,160 @@ async fn auth_register_login_me_logout_and_protected_routes() {
 }
 
 #[tokio::test]
+async fn auth_endpoints_rate_limit_with_retry_after() {
+    let config = AuthRateLimit {
+        window: std::time::Duration::from_secs(900),
+        login_account: 2,
+        login_ip: 10,
+        register_ip: 2,
+        verify_ip: 1,
+        resend_account: 1,
+        resend_ip: 10,
+    };
+    let server = TestServer::new_with_limiter(RateLimiter::new(config)).await;
+
+    // Login per-account limit: two failures allowed, third returns 429 + Retry-After.
+    let wrong = json!({ "email": "test@example.com", "password": "wrong-password" });
+    for _ in 0..2 {
+        let (status, _) = server
+            .call_raw(Method::POST, "/api/auth/login", Some(wrong.clone()), None)
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, headers, body) = server
+        .call_raw_with_headers(Method::POST, "/api/auth/login", Some(wrong), None, &[])
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "rate_limited");
+    let retry_after: u64 = headers
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .expect("Retry-After header");
+    assert!(retry_after >= 1);
+
+    // A different account is still allowed (account-scoped key).
+    let (status, _) = server
+        .call_raw(
+            Method::POST,
+            "/api/auth/login",
+            Some(json!({ "email": "other@example.com", "password": "password123" })),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Registration per-IP limit: the default test user used one slot, one more
+    // registration is allowed and the next one is throttled before hashing.
+    let (status, _) = server
+        .call_raw(
+            Method::POST,
+            "/api/auth/register",
+            Some(json!({ "email": "second@example.com", "password": "password123" })),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, headers, body) = server
+        .call_raw_with_headers(
+            Method::POST,
+            "/api/auth/register",
+            Some(json!({ "email": "third@example.com", "password": "password123" })),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "rate_limited");
+    assert!(headers.get("retry-after").is_some());
+
+    // Verification per-IP limit.
+    let invalid_token = json!({ "token": "not-a-real-token" });
+    let (status, _) = server
+        .call_raw(
+            Method::POST,
+            "/api/auth/verify-email",
+            Some(invalid_token.clone()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, headers, body) = server
+        .call_raw_with_headers(
+            Method::POST,
+            "/api/auth/verify-email",
+            Some(invalid_token),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "rate_limited");
+    assert!(headers.get("retry-after").is_some());
+
+    // Resend per-account limit: first send accepted, second throttled.
+    let (status, _) = server
+        .call_raw(
+            Method::POST,
+            "/api/auth/resend-verification",
+            None,
+            Some(&server.token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, headers, body) = server
+        .call_raw_with_headers(
+            Method::POST,
+            "/api/auth/resend-verification",
+            None,
+            Some(&server.token),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "rate_limited");
+    assert!(headers.get("retry-after").is_some());
+}
+
+#[tokio::test]
+async fn login_ip_rate_limit_is_independent_of_account() {
+    let config = AuthRateLimit {
+        login_account: 10,
+        login_ip: 1,
+        ..AuthRateLimit::default()
+    };
+    let server = TestServer::new_with_limiter(RateLimiter::new(config)).await;
+    let body = json!({ "email": "test@example.com", "password": "wrong-password" });
+
+    let (status, _) = server
+        .call_raw(Method::POST, "/api/auth/login", Some(body.clone()), None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = server
+        .call_raw_with_headers(
+            Method::POST,
+            "/api/auth/login",
+            Some(body.clone()),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Another client IP still gets a normal 401 for the same account.
+    let (status, _, _) = server
+        .call_raw_with_headers(
+            Method::POST,
+            "/api/auth/login",
+            Some(body),
+            None,
+            &[("x-forwarded-for", "203.0.113.9")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn registration_emails_confirmation_link_and_verifies_account() {
     let server = TestServer::new().await;
 
@@ -1435,7 +1715,7 @@ async fn registration_emails_confirmation_link_and_verifies_account() {
         .expect("confirmation email should be sent");
     assert_eq!(sent.subject, "Confirm your Kernote account");
     assert!(sent.body.contains("Hi Ada,"));
-    let link_marker = "http://localhost:4300/verify-email?token=";
+    let link_marker = "http://localhost:4300/verify-email#token=";
     let start = sent.body.find(link_marker).expect("verification link") + link_marker.len();
     let verification_token: String = sent.body[start..]
         .chars()
@@ -1588,7 +1868,7 @@ async fn registration_emails_confirmation_link_and_verifies_account() {
 }
 
 fn extract_verification_token(body: &str) -> String {
-    let marker = "http://localhost:4300/verify-email?token=";
+    let marker = "http://localhost:4300/verify-email#token=";
     let start = body.find(marker).expect("verification link") + marker.len();
     body[start..]
         .chars()

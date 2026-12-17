@@ -243,6 +243,9 @@ KERNOTE_SMTP_HOST=127.0.0.1
 KERNOTE_SMTP_PORT=${MAILPIT_SMTP_PORT}
 KERNOTE_SMTP_FROM="Kernote <no-reply@${MAIL_FROM_DOMAIN}>"
 KERNOTE_PUBLIC_URL=https://${DOMAIN}
+# Comma-separated exact browser origins allowed to call the API cross-origin.
+# Leave empty for same-origin production (Nginx proxies /api on this host).
+# KERNOTE_CORS_ORIGINS=http://localhost:4300
 RUST_LOG=kernote_server=info,tower_http=info
 EOF
   chown root:"$SERVICE_USER" "$ENV_FILE"
@@ -300,6 +303,15 @@ EOF
 
 # ---- Nginx reverse proxy (fronted by Cloudflare Tunnel) --------------------
 log "Configuring Nginx on 127.0.0.1:${WEB_PORT}"
+install -d -m 0755 /etc/nginx/snippets
+cat > /etc/nginx/snippets/kernote-security-headers.conf <<'EOF'
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header X-Frame-Options "DENY" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+add_header Strict-Transport-Security "max-age=31536000" always;
+EOF
 cat > /etc/nginx/conf.d/kernote-preprod.conf <<EOF
 server {
     listen 127.0.0.1:${WEB_PORT};
@@ -308,23 +320,38 @@ server {
     root ${APP_DIR}/current-web;
     index index.html;
 
+    include /etc/nginx/snippets/kernote-security-headers.conf;
+
     # Slightly above the app's 16 MiB /api/sync limit so Axum can return a JSON
     # 413 ApiError instead of Nginx's HTML error page for near-limit requests.
     client_max_body_size 20m;
 
     location = /index.html {
         add_header Cache-Control "no-store";
+        include /etc/nginx/snippets/kernote-security-headers.conf;
         try_files \$uri =404;
     }
 
     location = /ngsw-worker.js {
         add_header Cache-Control "no-cache";
+        include /etc/nginx/snippets/kernote-security-headers.conf;
         try_files \$uri =404;
     }
 
     location = /ngsw.json {
         add_header Cache-Control "no-cache";
+        include /etc/nginx/snippets/kernote-security-headers.conf;
         try_files \$uri =404;
+    }
+
+    # Confirmation tokens are sent in the URL fragment (never reaches the
+    # server), but disable access logging for the verification route too so
+    # legacy query-string links are not written to nginx logs.
+    location = /verify-email {
+        access_log off;
+        add_header Cache-Control "no-store";
+        include /etc/nginx/snippets/kernote-security-headers.conf;
+        try_files \$uri /index.html;
     }
 
     location /api/ {

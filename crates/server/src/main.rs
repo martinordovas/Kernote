@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use kernote_server::automations::spawn_scheduler;
-use kernote_server::{build_app, db, openapi_json, AppState, MailConfig, Mailer};
+use kernote_server::{build_app, db, openapi_json, AppState, MailConfig, Mailer, RateLimiter};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -102,6 +102,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         return Err("KERNOTE_SCHEDULER_INTERVAL_SECS must be greater than zero".into());
     }
 
+    kernote_server::auth::warm_dummy_password_hash();
     let mail_config = MailConfig::from_env()?;
     let smtp_host = mail_config.smtp_host.clone();
     let smtp_port = mail_config.smtp_port;
@@ -120,9 +121,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let shutdown_pool = pool.clone();
     let listener = TcpListener::bind(&bind).await?;
     tracing::info!(address = %listener.local_addr()?, db = %db_path, scheduler_interval_secs = interval_secs, smtp = %format!("{smtp_host}:{smtp_port}"), "Kernote server listening");
-    let result = axum::serve(listener, build_app(AppState { pool, mailer }))
-        .with_graceful_shutdown(shutdown_signal())
-        .await;
+    let result = axum::serve(
+        listener,
+        build_app(AppState {
+            pool,
+            mailer,
+            rate_limiter: RateLimiter::default(),
+        }),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await;
 
     if let Some(handle) = scheduler {
         handle.abort();

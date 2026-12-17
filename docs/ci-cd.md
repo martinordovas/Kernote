@@ -34,7 +34,9 @@ If the required secrets are missing, the workflow emits a warning annotation and
 skips deployment instead of failing the release push. The SSH user must be able
 to run the deploy script with `sudo -n` (or be root with passwordless sudo).
 The script requires root, pulls the requested `release/**` branch itself, builds
-and swaps the release, and runs local health checks.
+and swaps the release, refreshes `/etc/nginx/snippets/kernote-security-headers.conf`
+(CSP, nosniff, frame/referrer/permissions policies, HSTS) included by the Nginx
+site, and runs local health checks.
 
 ## Production deployment secrets and variables
 
