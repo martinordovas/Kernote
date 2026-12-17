@@ -1,6 +1,8 @@
 //! Optional accounts: password hashing, bearer sessions, and the request
 //! extractor used by every protected route.
 
+use std::sync::OnceLock;
+
 use argon2::password_hash::SaltString;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::extract::FromRequestParts;
@@ -25,6 +27,7 @@ use crate::AppState;
 const SESSION_DAYS: i64 = 30;
 const VERIFICATION_HOURS: i64 = 24;
 const INVALID_CREDENTIALS: &str = "invalid email or password";
+const DUMMY_PASSWORD: &str = "kernote-dummy-password";
 
 /// Authenticated caller resolved from `Authorization: Bearer <token>`.
 #[derive(Debug, Clone)]
@@ -84,6 +87,34 @@ fn verify_password(password: &str, stored_hash: &str) -> bool {
         .is_ok()
 }
 
+fn dummy_password_hash() -> &'static str {
+    static DUMMY_HASH: OnceLock<String> = OnceLock::new();
+    DUMMY_HASH.get_or_init(|| {
+        hash_password(DUMMY_PASSWORD).unwrap_or_else(|error| {
+            tracing::error!(%error, "failed to initialize dummy password hash");
+            String::new()
+        })
+    })
+}
+
+/// Precompute the dummy hash at startup so the first unknown-email login does
+/// not do extra work compared with an existing account.
+pub fn warm_dummy_password_hash() {
+    let _ = dummy_password_hash();
+}
+
+/// Run Argon2 verification even when the account does not exist, so the
+/// unknown-email and wrong-password paths perform comparable work.
+fn verify_login_password(password: &str, stored_hash: Option<&str>) -> bool {
+    match stored_hash {
+        Some(stored_hash) => verify_password(password, stored_hash),
+        None => {
+            let _ = verify_password(password, dummy_password_hash());
+            false
+        }
+    }
+}
+
 fn generate_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
@@ -134,6 +165,13 @@ async fn insert_verification_token(
 /// The account starts unverified and a confirmation link is emailed. A mail
 /// delivery failure is logged instead of failing registration so the account
 /// can request a new link later.
+///
+/// NOTE: Duplicate-email registration intentionally returns an explicit `409`
+/// because this endpoint also signs the new account in immediately; there is no
+/// safe neutral `AuthResponse` for an existing account. This is a documented
+/// account-enumeration trade-off, mitigated by the auth rate limiter and the
+/// constant-work login path above. Removing it would require moving to a
+/// neutral "check your email" registration flow.
 pub async fn register(
     pool: &SqlitePool,
     mailer: &Mailer,
@@ -322,10 +360,11 @@ pub async fn login(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
+        let _ = verify_login_password(&request.password, None);
         return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
     };
     let stored_hash: String = row.try_get("password_hash")?;
-    if !verify_password(&request.password, &stored_hash) {
+    if !verify_login_password(&request.password, Some(&stored_hash)) {
         return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
     }
     let user = UserPublic {
@@ -378,4 +417,18 @@ pub async fn logout(pool: &SqlitePool, token_hash: &str) -> AppResult<()> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dummy_password_hash_is_valid_and_unknown_email_verification_runs_argon2() {
+        let hash = dummy_password_hash();
+        assert!(PasswordHash::new(hash).is_ok());
+        assert!(verify_password(DUMMY_PASSWORD, hash));
+        assert!(!verify_login_password("wrong-password", None));
+        assert!(verify_login_password(DUMMY_PASSWORD, Some(hash)));
+    }
 }

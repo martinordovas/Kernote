@@ -102,6 +102,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         return Err("KERNOTE_SCHEDULER_INTERVAL_SECS must be greater than zero".into());
     }
 
+    kernote_server::auth::warm_dummy_password_hash();
     let mail_config = MailConfig::from_env()?;
     let smtp_host = mail_config.smtp_host.clone();
     let smtp_port = mail_config.smtp_port;
