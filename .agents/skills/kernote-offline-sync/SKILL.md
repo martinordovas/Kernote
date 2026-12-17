@@ -13,7 +13,7 @@ Contract: IndexedDB is the immediate source for UI reads/writes. Signals are hyd
 - Optimistic state, outbox, `applySync`, `adoptLocalDataForAccount`, `resetForAnonymous`: `web/src/app/core/kernote-store.ts`
 - Optional accounts / bearer token: `web/src/app/core/auth.service.ts`, `web/src/app/core/api.client.ts`
 - Sync status UI (the only place sync messages appear): `web/src/app/features/settings/settings-page.ts`
-- Debounce/poll/retry/backoff/cursor reset: `web/src/app/core/sync.service.ts`
+- Debounce/poll/retry/backoff/cursor reset: `web/src/app/core/sync.service.ts` (transient errors retry with backoff; permanent 4xx errors stop auto-retry/polling and wait for manual Sync now, local edit, online, or re-auth)
 - HTTP wrapper: `web/src/app/core/api.client.ts`
 - Normalization/date helpers: `web/src/app/core/item-utils.ts`
 - Server sync + write outcomes: `crates/server/src/sync.rs`

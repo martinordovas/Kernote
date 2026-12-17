@@ -1,5 +1,11 @@
+import { ApiRequestError } from './api.client';
 import type { OutboxEntry } from './kernote-db';
-import { MAX_MUTATIONS_PER_PUSH, MAX_PUSH_BYTES, selectPushBatch } from './sync.service';
+import {
+  MAX_MUTATIONS_PER_PUSH,
+  MAX_PUSH_BYTES,
+  isRetryableSyncError,
+  selectPushBatch,
+} from './sync.service';
 
 function entry(index: number, body: string): OutboxEntry {
   const id = `00000000-0000-4000-8000-${index.toString().padStart(12, '0')}`;
@@ -46,5 +52,20 @@ describe('selectPushBatch', () => {
     const oversized = entry(0, 'x'.repeat(MAX_PUSH_BYTES + 100));
     const batch = selectPushBatch([oversized, entry(1, 'small')], 0);
     expect(batch).toEqual([oversized]);
+  });
+});
+
+describe('isRetryableSyncError', () => {
+  it('retries network, timeout, rate-limit, and server errors', () => {
+    for (const status of [0, 408, 429, 500, 502, 503]) {
+      expect(isRetryableSyncError(new ApiRequestError(status, 'code', 'message'))).toBe(true);
+    }
+  });
+
+  it('does not automatically retry permanent client/API errors', () => {
+    for (const status of [400, 401, 403, 404, 413, 415, 422]) {
+      expect(isRetryableSyncError(new ApiRequestError(status, 'code', 'message'))).toBe(false);
+    }
+    expect(isRetryableSyncError(new Error('unexpected'))).toBe(false);
   });
 });

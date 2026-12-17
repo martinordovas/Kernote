@@ -173,7 +173,7 @@ interface OutboxEntry {
 2. With a non-empty outbox: `POST /api/sync { since: cursor, mutations: snapshot.map(e => e.mutation) }`. With an empty outbox: `GET /api/sync?since=cursor` (lightweight poll).
 3. Only one sync runs at a time. If another trigger arrives during a request, `rerun` schedules a follow-up.
 4. After success, if the outbox still has entries (edits during flight, rebased entries, compensation deletes) another push is scheduled in 40ms.
-5. Failures set status `error`, show the translated error in Settings, and retry with exponential backoff (2s, 4s, 8s, 16s, capped at 30s). `online`/`offline` events update status immediately; `online` retries at once.
+5. Failures set status `error` and show the translated error detail in Settings. Transient failures (network/status 0, 408, 429, 5xx) retry automatically with exponential backoff (2s, 4s, 8s, 16s, capped at 30s). Permanent API errors (other 4xx such as 400 except cursor-ahead, 401 handled by re-auth, 403, 413, 415, 422) do not trigger automatic retries or background polling; the user can retry with **Sync now**, or retry happens after a new local mutation, reconnection, or re-authentication. `online`/`offline` events update status immediately; `online` retries at once.
 6. Background triggers: 15s poll while the tab is visible, window focus, visibility becoming visible, and the header sync button.
 
 ### Applying results (`KernoteStore.applySync`)

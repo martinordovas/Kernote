@@ -316,6 +316,7 @@
   "settings.sync.pending": "{{count}} pending",
   "settings.sync.syncFailed": "Sync failed",
   "settings.sync.syncFailedPending": "Sync failed · {{count}} pending",
+  "settings.sync.syncFailedWithDetail": "{{summary}}: {{detail}}",
   "settings.appearance.title": "Appearance",
   "settings.appearance.themeLabel": "Theme",
   "settings.appearance.system": "System",

@@ -38,6 +38,12 @@ export function selectPushBatch(entries: readonly OutboxEntry[], since: number):
   return selected;
 }
 
+/** Whether a sync failure is transient and worth automatic exponential retry. */
+export function isRetryableSyncError(error: unknown): boolean {
+  if (!(error instanceof ApiRequestError)) return false;
+  return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
+}
+
 /**
  * Coordinates incremental sync with the backend.
  *
@@ -45,7 +51,9 @@ export function selectPushBatch(entries: readonly OutboxEntry[], since: number):
  *   burst of typing or checklist toggles becomes a single coalesced request.
  * - With an empty outbox it performs a lightweight cursor pull (`GET /api/sync`).
  * - One sync is in flight at a time; edits made during a push are rebased and
- *   pushed on a follow-up pass. Failures retry with capped exponential backoff.
+ *   pushed on a follow-up pass. Transient failures retry with capped
+ *   exponential backoff; permanent 4xx failures stop automatic polling/retries
+ *   until the user retries manually or changes/comes back online.
  * - Browser online/offline, focus, visibility, and a visible-tab poll keep the
  *   local database converging without tight polling.
  */
@@ -110,6 +118,7 @@ export class SyncService {
       this.pollTimer = setInterval(() => {
         if (
           this._online() &&
+          this._status() !== 'error' &&
           this.auth.isAuthenticated() &&
           document.visibilityState !== 'hidden'
         ) {
@@ -197,8 +206,16 @@ export class SyncService {
       console.warn('Kernote: sync failed', error);
       this._errorMessage.set(message);
       this._status.set('error');
-      this.retryAttempt += 1;
-      this.scheduleRetry();
+      if (isRetryableSyncError(error)) {
+        this.retryAttempt += 1;
+        this.scheduleRetry();
+      } else {
+        // Permanent API errors (for example 413/422) cannot succeed by simply
+        // resending the same outbox snapshot; wait for an explicit Sync now,
+        // a local edit, reconnection, or re-authentication to retry.
+        this.retryAttempt = 0;
+        this.clearRetry();
+      }
     } finally {
       this.inFlight = false;
       if (!this.auth.isAuthenticated()) {
@@ -264,11 +281,11 @@ export class SyncService {
   };
 
   private readonly handleFocus = (): void => {
-    if (this._online()) void this.syncNow();
+    if (this._online() && this._status() !== 'error') void this.syncNow();
   };
 
   private readonly handleVisibility = (): void => {
-    if (document.visibilityState === 'visible' && this._online()) {
+    if (document.visibilityState === 'visible' && this._online() && this._status() !== 'error') {
       void this.syncNow();
     }
   };
