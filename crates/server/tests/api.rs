@@ -94,6 +94,36 @@ impl TestServer {
         self.call_raw(method, uri, body, Some(&self.token)).await
     }
 
+    async fn call_text_raw(
+        &self,
+        method: Method,
+        uri: &str,
+        body: &str,
+        content_type: Option<&str>,
+        token: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if let Some(token) = token {
+            builder = builder.header("authorization", format!("Bearer {token}"));
+        }
+        if let Some(content_type) = content_type {
+            builder = builder.header("content-type", content_type);
+        }
+        let request = builder.body(Body::from(body.to_owned())).unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
+        let value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+        };
+        (status, value)
+    }
+
     /// Register an extra account and return its bearer token.
     async fn register_user(&self, email: &str) -> String {
         let (status, body) = self
@@ -454,6 +484,136 @@ async fn large_sync_batches_up_to_the_body_limit_are_accepted() {
         .iter()
         .all(|result| result.outcome == kernote_core::SyncOutcome::Applied));
     assert_eq!(response.items.len(), 430);
+}
+
+#[tokio::test]
+async fn malformed_sync_mutations_are_rejected_individually_with_authoritative_state() {
+    let server = TestServer::new().await;
+    let seeded = server
+        .sync_push(
+            0,
+            vec![upsert_item(ITEM_ID, None, json!({ "body": "existing" }))],
+        )
+        .await;
+    assert_eq!(seeded.items.len(), 1);
+
+    let request = json!({
+        "since": seeded.cursor,
+        "mutations": [
+            upsert_item(ITEM_ID_2, None, json!({ "body": "valid" })),
+            upsert_settings(None, "bogus", "emerald"),
+            json!({
+                "op": "upsert_item",
+                "id": ITEM_ID,
+                "base_version": 1,
+                "item": { "body": "bad", "due_at": "not-a-date" }
+            }),
+            json!("not-an-object")
+        ]
+    });
+    let (status, body) = server.post("/api/sync", request).await;
+    assert_eq!(status, StatusCode::OK, "push failed: {body}");
+    let response: SyncResponse = serde_json::from_value(body).unwrap();
+    assert_eq!(response.results.len(), 4);
+    assert_eq!(
+        response.results[0].outcome,
+        kernote_core::SyncOutcome::Applied
+    );
+    assert_eq!(
+        response.results[1].outcome,
+        kernote_core::SyncOutcome::Rejected
+    );
+    assert_eq!(
+        response.results[1].entity,
+        kernote_core::SyncEntity::Settings
+    );
+    assert_eq!(response.results[1].id, "settings");
+    assert_eq!(
+        response.results[2].outcome,
+        kernote_core::SyncOutcome::Rejected
+    );
+    assert_eq!(response.results[2].entity, kernote_core::SyncEntity::Item);
+    assert_eq!(response.results[2].id, ITEM_ID);
+    assert_eq!(
+        response.results[3].outcome,
+        kernote_core::SyncOutcome::Rejected
+    );
+
+    let valid = response
+        .items
+        .iter()
+        .find(|item| item.id == ITEM_ID_2)
+        .expect("valid mutation applied");
+    assert_eq!(valid.body.as_deref(), Some("valid"));
+    let existing = response
+        .items
+        .iter()
+        .find(|item| item.id == ITEM_ID)
+        .expect("authoritative existing item is force-included");
+    assert_eq!(existing.body.as_deref(), Some("existing"));
+    assert_eq!(existing.version, 1);
+    assert!(response.settings.is_none());
+}
+
+#[tokio::test]
+async fn extractor_rejections_and_oversized_bodies_return_api_error_json() {
+    let server = TestServer::new().await;
+    let token = server.token.clone();
+
+    let (status, body) = server
+        .call_text_raw(
+            Method::POST,
+            "/api/sync",
+            "{not json",
+            Some("application/json"),
+            Some(&token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "bad_request");
+    assert!(body["message"].is_string());
+
+    let (status, body) = server
+        .call_text_raw(Method::POST, "/api/sync", "{}", None, Some(&token))
+        .await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(body["code"], "unsupported_media_type");
+
+    let (status, body) = server
+        .call_text_raw(
+            Method::POST,
+            "/api/sync",
+            r#"{"since":"x","mutations":[]}"#,
+            Some("application/json"),
+            Some(&token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["code"], "validation_error");
+
+    let (status, body) = server.get("/api/sync?since=abc").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "bad_request");
+
+    let (status, body) = server.get("/api/items?archived=maybe").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "bad_request");
+
+    let oversized = format!(
+        "{{\"since\":0,\"mutations\":[],\"padding\":\"{}\"}}",
+        "x".repeat(16 * 1024 * 1024 + 1024)
+    );
+    let (status, body) = server
+        .call_text_raw(
+            Method::POST,
+            "/api/sync",
+            &oversized,
+            Some("application/json"),
+            Some(&token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(body["code"], "payload_too_large");
 }
 
 #[tokio::test]

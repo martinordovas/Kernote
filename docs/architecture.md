@@ -63,7 +63,7 @@ Kernote is a local-first system split into three layers:
   - `pull`: read-only cursor snapshot + changed entities including settings.
   - `push`: validates/pushes mutations in order inside one transaction, aggregates per-mutation results, force-includes authoritative entities for conflicts/rejections (including settings), returns changes after `since`.
 - `automations.rs`: `run_scheduler_tick` (reminders → due rules → schedule rules in one transaction), `spawn_next_occurrence`, direct hooks (`fire_item_completed`, `fire_labels_added`), and `execute_action` for all seven actions. Reminders with `remind_weekdays` advance `remind_at` to the next selected local weekday/time (via `next_weekday_reminder`) inside the same tick and bump the item version/change log. `spawn_scheduler` ticks immediately then every interval (`MissedTickBehavior::Skip`).
-- `routes/`: `system.rs`, `auth.rs`, `items.rs`, `rules.rs`, `notifications.rs`, `sync.rs`. Each handler carries its `#[utoipa::path]` annotation next to the code. Public auth endpoints are register/login/`verify-email`; `resend-verification`, `me`, and `logout` require a bearer token.
+- `routes/`: `system.rs`, `auth.rs`, `items.rs`, `rules.rs`, `notifications.rs`, `sync.rs`. Each handler carries its `#[utoipa::path]` annotation next to the code. Public auth endpoints are register/login/`verify-email`; `resend-verification`, `me`, and `logout` require a bearer token. `routes/mod.rs` provides `ApiJson`/`ApiQuery` extractors that turn Axum rejections into `ApiError` JSON responses.
 - `openapi.rs`: `ApiDoc` listing all paths/schemas/tags; `openapi_json()` renders once via `OnceLock`; tests verify core paths and freshness against `openapi.json`.
 - `util.rs`: UTC timestamp truncation to milliseconds, fixed-width formatting `YYYY-MM-DDTHH:MM:SS.mmmZ`, parsing. Fixed-width storage strings make SQLite text comparisons chronological.
 
@@ -261,7 +261,7 @@ Completion and label-added rules execute inside the direct write transaction (`u
 - **Recurrence is calendar-simple.** Daily = +24h, weekly = +7d, monthly = `checked_add_months(1)` (day clamping per chrono); next dates are always after both the previous base and now.
 - **No offline shell in dev mode.** Service worker is disabled under `isDevMode`; test offline reload with the production build served over HTTP(S) (not `file://`).
 - **API base URL is `/api`.** Dev uses `proxy.conf.json`; production needs a reverse proxy/static host forwarding `/api`.
-- **Axum JSON/query extractor rejections** (malformed JSON, wrong query type) occur before handlers and return Axum's default 400/422 body rather than `ApiError`; valid requests use the documented error schema.
+- **API extractor errors** (malformed JSON, wrong query/body types, missing/unsupported Content-Type, oversized bodies) are wrapped by `ApiJson`/`ApiQuery` and return the documented `ApiError` JSON; `SyncMutation` entries are parsed individually so one malformed mutation is `rejected` without aborting the batch.
 
 ## Adding future clients
 
