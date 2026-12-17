@@ -7,7 +7,7 @@
     "prestart": "node scripts/generate-version.mjs",
     "start": "ng serve --proxy-config proxy.conf.json --port 4300",
     "prebuild": "node scripts/generate-version.mjs",
-    "build": "ng build",
+    "build": "ng build && node scripts/check-dist-csp.mjs",
     "prewatch": "node scripts/generate-version.mjs",
     "watch": "ng build --watch --configuration development",
     "pretest": "node scripts/generate-version.mjs",
