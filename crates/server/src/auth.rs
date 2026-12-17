@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::mail::Mailer;
+use crate::rate_limit::RateLimiter;
 use crate::util::ts;
 use crate::AppState;
 
@@ -137,8 +138,13 @@ pub async fn register(
     pool: &SqlitePool,
     mailer: &Mailer,
     request: RegisterRequest,
+    rate_limiter: &RateLimiter,
+    client_ip: &str,
     now: DateTime<Utc>,
 ) -> AppResult<AuthResponse> {
+    rate_limiter
+        .check_register(client_ip, now)
+        .map_err(|retry_after_secs| AppError::RateLimited { retry_after_secs })?;
     let email = normalize_email(&request.email)?;
     validate_password(&request.password)?;
     let name = normalize_user_name(request.name)?;
@@ -203,8 +209,13 @@ pub async fn register(
 pub async fn verify_email(
     pool: &SqlitePool,
     request: VerifyEmailRequest,
+    rate_limiter: &RateLimiter,
+    client_ip: &str,
     now: DateTime<Utc>,
 ) -> AppResult<()> {
+    rate_limiter
+        .check_verify_email(client_ip, now)
+        .map_err(|retry_after_secs| AppError::RateLimited { retry_after_secs })?;
     let token = request.token.trim();
     if token.is_empty() {
         return Err(AppError::Validation(
@@ -248,8 +259,13 @@ pub async fn resend_verification(
     pool: &SqlitePool,
     mailer: &Mailer,
     user_id: &str,
+    rate_limiter: &RateLimiter,
+    client_ip: &str,
     now: DateTime<Utc>,
 ) -> AppResult<()> {
+    rate_limiter
+        .check_resend_verification(client_ip, user_id, now)
+        .map_err(|retry_after_secs| AppError::RateLimited { retry_after_secs })?;
     let row = sqlx::query("SELECT email, name, email_verified_at FROM users WHERE id = ?")
         .bind(user_id)
         .fetch_optional(pool)
@@ -287,9 +303,14 @@ pub async fn resend_verification(
 pub async fn login(
     pool: &SqlitePool,
     request: LoginRequest,
+    rate_limiter: &RateLimiter,
+    client_ip: &str,
     now: DateTime<Utc>,
 ) -> AppResult<AuthResponse> {
     let email = normalize_email(&request.email)?;
+    rate_limiter
+        .check_login(client_ip, &email, now)
+        .map_err(|retry_after_secs| AppError::RateLimited { retry_after_secs })?;
     if request.password.is_empty() {
         return Err(AppError::Unauthorized(INVALID_CREDENTIALS.into()));
     }

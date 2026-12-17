@@ -1,14 +1,14 @@
 //! End-to-end API tests against an in-memory SQLite database.
 
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::Router;
 use chrono::{DateTime, Duration, Utc};
 use kernote_core::{SyncRequest, SyncResponse};
 use kernote_server::automations::run_scheduler_tick;
 use kernote_server::db;
 use kernote_server::util::ts;
-use kernote_server::{build_app, AppState, Mailer};
+use kernote_server::{build_app, AppState, AuthRateLimit, Mailer, RateLimiter};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tower::ServiceExt;
@@ -28,11 +28,16 @@ struct TestServer {
 
 impl TestServer {
     async fn new() -> Self {
+        Self::new_with_limiter(RateLimiter::default()).await
+    }
+
+    async fn new_with_limiter(rate_limiter: RateLimiter) -> Self {
         let pool = db::connect_in_memory().await.expect("in-memory database");
         let mailer = Mailer::memory();
         let app = build_app(AppState {
             pool: pool.clone(),
             mailer: mailer.clone(),
+            rate_limiter,
         });
         let mut server = Self {
             app,
@@ -64,9 +69,26 @@ impl TestServer {
         body: Option<Value>,
         token: Option<&str>,
     ) -> (StatusCode, Value) {
+        let (status, _headers, value) = self
+            .call_raw_with_headers(method, uri, body, token, &[])
+            .await;
+        (status, value)
+    }
+
+    async fn call_raw_with_headers(
+        &self,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+        token: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> (StatusCode, HeaderMap, Value) {
         let mut builder = Request::builder().method(method).uri(uri);
         if let Some(token) = token {
             builder = builder.header("authorization", format!("Bearer {token}"));
+        }
+        for (name, value) in extra_headers {
+            builder = builder.header(*name, *value);
         }
         let request_body = match body {
             Some(value) => {
@@ -78,6 +100,7 @@ impl TestServer {
         let request = builder.body(request_body).unwrap();
         let response = self.app.clone().oneshot(request).await.unwrap();
         let status = response.status();
+        let headers = response.headers().clone();
         let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
             .await
             .unwrap();
@@ -87,7 +110,7 @@ impl TestServer {
             serde_json::from_slice(&bytes)
                 .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
         };
-        (status, value)
+        (status, headers, value)
     }
 
     async fn call(&self, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -1263,6 +1286,7 @@ async fn file_database_uses_wal_and_survives_reopen() {
     let app = build_app(AppState {
         pool: pool.clone(),
         mailer: Mailer::disabled(),
+        rate_limiter: RateLimiter::default(),
     });
     let register = Request::builder()
         .method(Method::POST)
@@ -1406,6 +1430,160 @@ async fn auth_register_login_me_logout_and_protected_routes() {
         .call_raw(Method::GET, "/api/auth/me", None, Some(&server.token))
         .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn auth_endpoints_rate_limit_with_retry_after() {
+    let config = AuthRateLimit {
+        window: std::time::Duration::from_secs(900),
+        login_account: 2,
+        login_ip: 10,
+        register_ip: 2,
+        verify_ip: 1,
+        resend_account: 1,
+        resend_ip: 10,
+    };
+    let server = TestServer::new_with_limiter(RateLimiter::new(config)).await;
+
+    // Login per-account limit: two failures allowed, third returns 429 + Retry-After.
+    let wrong = json!({ "email": "test@example.com", "password": "wrong-password" });
+    for _ in 0..2 {
+        let (status, _) = server
+            .call_raw(Method::POST, "/api/auth/login", Some(wrong.clone()), None)
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, headers, body) = server
+        .call_raw_with_headers(Method::POST, "/api/auth/login", Some(wrong), None, &[])
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "rate_limited");
+    let retry_after: u64 = headers
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .expect("Retry-After header");
+    assert!(retry_after >= 1);
+
+    // A different account is still allowed (account-scoped key).
+    let (status, _) = server
+        .call_raw(
+            Method::POST,
+            "/api/auth/login",
+            Some(json!({ "email": "other@example.com", "password": "password123" })),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Registration per-IP limit: the default test user used one slot, one more
+    // registration is allowed and the next one is throttled before hashing.
+    let (status, _) = server
+        .call_raw(
+            Method::POST,
+            "/api/auth/register",
+            Some(json!({ "email": "second@example.com", "password": "password123" })),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, headers, body) = server
+        .call_raw_with_headers(
+            Method::POST,
+            "/api/auth/register",
+            Some(json!({ "email": "third@example.com", "password": "password123" })),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "rate_limited");
+    assert!(headers.get("retry-after").is_some());
+
+    // Verification per-IP limit.
+    let invalid_token = json!({ "token": "not-a-real-token" });
+    let (status, _) = server
+        .call_raw(
+            Method::POST,
+            "/api/auth/verify-email",
+            Some(invalid_token.clone()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, headers, body) = server
+        .call_raw_with_headers(
+            Method::POST,
+            "/api/auth/verify-email",
+            Some(invalid_token),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "rate_limited");
+    assert!(headers.get("retry-after").is_some());
+
+    // Resend per-account limit: first send accepted, second throttled.
+    let (status, _) = server
+        .call_raw(
+            Method::POST,
+            "/api/auth/resend-verification",
+            None,
+            Some(&server.token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, headers, body) = server
+        .call_raw_with_headers(
+            Method::POST,
+            "/api/auth/resend-verification",
+            None,
+            Some(&server.token),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "rate_limited");
+    assert!(headers.get("retry-after").is_some());
+}
+
+#[tokio::test]
+async fn login_ip_rate_limit_is_independent_of_account() {
+    let config = AuthRateLimit {
+        login_account: 10,
+        login_ip: 1,
+        ..AuthRateLimit::default()
+    };
+    let server = TestServer::new_with_limiter(RateLimiter::new(config)).await;
+    let body = json!({ "email": "test@example.com", "password": "wrong-password" });
+
+    let (status, _) = server
+        .call_raw(Method::POST, "/api/auth/login", Some(body.clone()), None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = server
+        .call_raw_with_headers(
+            Method::POST,
+            "/api/auth/login",
+            Some(body.clone()),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Another client IP still gets a normal 401 for the same account.
+    let (status, _, _) = server
+        .call_raw_with_headers(
+            Method::POST,
+            "/api/auth/login",
+            Some(body),
+            None,
+            &[("x-forwarded-for", "203.0.113.9")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

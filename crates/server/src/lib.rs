@@ -7,6 +7,7 @@ pub mod db;
 pub mod error;
 pub mod mail;
 pub mod openapi;
+pub mod rate_limit;
 pub mod repo;
 pub mod routes;
 pub mod sync;
@@ -19,12 +20,14 @@ use tower_http::trace::TraceLayer;
 
 pub use mail::{MailConfig, Mailer};
 pub use openapi::openapi_json;
+pub use rate_limit::{AuthRateLimit, RateLimiter};
 
 /// Shared Axum application state.
 #[derive(Clone)]
 pub struct AppState {
     pub pool: SqlitePool,
     pub mailer: Mailer,
+    pub rate_limiter: RateLimiter,
 }
 
 /// Build the complete HTTP application (API routes, permissive local CORS for
