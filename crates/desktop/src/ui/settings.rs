@@ -6,15 +6,13 @@ use std::rc::Rc;
 
 use chrono::Local;
 use gtk::prelude::*;
-use kernote_core::{AccentColor, ThemePreference};
+use kernote_core::ThemePreference;
 use kernote_desktop_core::{ClientSnapshot, SyncStatus};
 use libadwaita as adw;
 use tokio::sync::oneshot;
 
 use super::dialogs::present_auth_dialog;
-use super::util::{
-    accent_label, format_compact_datetime, label, page_heading, send_command, theme_label,
-};
+use super::util::{format_compact_datetime, label, page_heading, send_command};
 use crate::service::{await_reply, Command};
 
 pub struct SettingsPage {
@@ -27,8 +25,6 @@ pub struct SettingsPage {
     server_apply: gtk::Button,
     server_status: gtk::Label,
     theme_buttons: Vec<(ThemePreference, gtk::ToggleButton)>,
-    accent_buttons: Vec<(AccentColor, gtk::Button)>,
-    accent_label_value: gtk::Label,
     stat_items: gtk::Label,
     stat_labels: gtk::Label,
     stat_rules: gtk::Label,
@@ -107,33 +103,12 @@ impl SettingsPage {
             theme_buttons.push((preference, button));
         }
         appearance_section.append(&theme_box);
-
-        let accent_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let accent_title = label("Accent color", "hint-text");
-        accent_title.set_hexpand(true);
-        let accent_label_value = label("Emerald", "hint-text");
-        accent_header.append(&accent_title);
-        accent_header.append(&accent_label_value);
-        appearance_section.append(&accent_header);
-        let accent_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        accent_box.set_halign(gtk::Align::Start);
-        let mut accent_buttons = Vec::new();
-        for (accent, css) in [
-            (AccentColor::Emerald, "accent-emerald"),
-            (AccentColor::Blue, "accent-blue"),
-            (AccentColor::Violet, "accent-violet"),
-            (AccentColor::Rose, "accent-rose"),
-            (AccentColor::Amber, "accent-amber"),
-        ] {
-            let button = gtk::Button::new();
-            button.add_css_class("accent-swatch");
-            button.add_css_class(css);
-            button.set_size_request(34, 34);
-            button.set_tooltip_text(Some(accent_label(accent)));
-            accent_box.append(&button);
-            accent_buttons.push((accent, button));
-        }
-        appearance_section.append(&accent_box);
+        let accent_hint = label(
+            "Accent color follows your system/GNOME appearance settings.",
+            "hint-text",
+        );
+        accent_hint.set_wrap(true);
+        appearance_section.append(&accent_hint);
         content.append(&appearance_section);
 
         // Language card.
@@ -185,6 +160,9 @@ impl SettingsPage {
         backup_button.add_css_class("pill");
         let backup_status = gtk::Label::new(None);
         backup_status.add_css_class("hint-text");
+        backup_status.set_wrap(true);
+        backup_status.set_hexpand(true);
+        backup_status.set_xalign(0.0);
         backup_row.append(&backup_button);
         backup_row.append(&backup_status);
         dev_content.append(&backup_row);
@@ -217,8 +195,6 @@ impl SettingsPage {
             server_apply,
             server_status,
             theme_buttons,
-            accent_buttons,
-            accent_label_value,
             stat_items,
             stat_labels,
             stat_rules,
@@ -259,28 +235,6 @@ impl SettingsPage {
             });
         }
 
-        // Accent buttons.
-        for (accent, button) in &page.accent_buttons {
-            let page_sender = sender.clone();
-            let state = page.state.clone();
-            let accent = *accent;
-            button.connect_clicked(move |_| {
-                let snapshot = state.borrow();
-                let current_theme = snapshot
-                    .settings
-                    .as_ref()
-                    .map(|settings| settings.theme)
-                    .unwrap_or(snapshot.local_theme);
-                send_command(
-                    &page_sender,
-                    Command::SetSettings {
-                        theme: current_theme,
-                        accent,
-                    },
-                );
-            });
-        }
-
         // Server URL apply.
         {
             let page_sender = sender.clone();
@@ -291,7 +245,7 @@ impl SettingsPage {
                 let url = entry.text().trim().to_owned();
                 button.set_sensitive(false);
                 button.set_label("Applying…");
-                status.remove_css_class("hint-text");
+                status.remove_css_class("error-box");
                 status.add_css_class("hint-text");
                 status.set_text("");
                 let sender = page_sender.clone();
@@ -307,13 +261,15 @@ impl SettingsPage {
                             reply: reply_tx,
                         },
                     );
+                    status.remove_css_class("error-box");
+                    status.remove_css_class("hint-text");
                     match await_reply(reply_rx).await {
                         Ok(()) => {
-                            status.set_text("Server URL saved.");
                             let _ = entry;
+                            status.add_css_class("hint-text");
+                            status.set_text("Server URL saved.");
                         }
                         Err(message) => {
-                            status.remove_css_class("hint-text");
                             status.add_css_class("error-box");
                             status.set_text(&message);
                         }
@@ -431,24 +387,9 @@ impl SettingsPage {
             .as_ref()
             .map(|settings| settings.theme)
             .unwrap_or(snapshot.local_theme);
-        let effective_accent = snapshot
-            .settings
-            .as_ref()
-            .map(|settings| settings.accent)
-            .unwrap_or(snapshot.local_accent);
         for (preference, button) in &self.theme_buttons {
             button.set_active(*preference == effective_theme);
         }
-        for (accent, button) in &self.accent_buttons {
-            if *accent == effective_accent {
-                button.add_css_class("accent-selected");
-            } else {
-                button.remove_css_class("accent-selected");
-            }
-        }
-        self.accent_label_value
-            .set_text(accent_label(effective_accent));
-        let _ = theme_label;
 
         let labels_count: usize = snapshot
             .items

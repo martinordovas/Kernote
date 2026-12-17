@@ -1,9 +1,11 @@
 //! Label directory derived from active notes.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gtk::prelude::*;
+use kernote_core::Item;
 use kernote_desktop_core::ClientSnapshot;
 use libadwaita as adw;
 
@@ -13,6 +15,7 @@ use crate::service::Command;
 pub struct LabelsPage {
     pub root: gtk::ScrolledWindow,
     content: gtk::Box,
+    last_items: RefCell<Option<Vec<Item>>>,
     select_label: Rc<dyn Fn(String)>,
 }
 
@@ -32,11 +35,16 @@ impl LabelsPage {
         Self {
             root: scroll,
             content,
+            last_items: RefCell::new(None),
             select_label,
         }
     }
 
     pub fn refresh(&self, snapshot: &ClientSnapshot) {
+        if self.last_items.borrow().as_ref() == Some(&snapshot.items) {
+            return;
+        }
+        *self.last_items.borrow_mut() = Some(snapshot.items.clone());
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }

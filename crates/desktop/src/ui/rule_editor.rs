@@ -456,7 +456,7 @@ pub fn present_rule_editor(
         if is_edit { "Edit rule" } else { "New rule" },
         &outer,
         620,
-        Some(780),
+        Some(720),
     );
 
     let action_map: Rc<RefCell<Vec<usize>>> =

@@ -13,7 +13,7 @@ crates/
 ```
 
 - **`kernote-desktop-core`** mirrors the web `KernoteStore`/`SyncService` behavior: optimistic local SQLite writes, one coalesced outbox mutation per entity, `base_version` conflict handling, cursor reset recovery, guest-to-account adoption, 350 ms write debounce, 15 s visible poll, focus/online sync triggers, and capped exponential retry for transient failures.
-- **`kernote-desktop`** is a native libadwaita app: `AdwViewSwitcher` top navigation (Notes, Due, Labels, Rules, Settings), quick capture, Keep-style cards, full note editor (schedule, weekday reminders, recurrence, labels with colors, checklist, pin/archive/delete), label directory, automation rule editor, notifications dialog, account dialog, and Settings. Appearance maps the web light/dark + five accent palettes onto libadwaita named colors and custom card/chip/badge styles.
+- **`kernote-desktop`** is a native libadwaita app: `AdwViewSwitcher` top navigation (Notes, Due, Labels, Rules, Settings), quick capture, Keep-style cards, full note editor (schedule, weekday reminders, recurrence, labels with colors, checklist, pin/archive/delete), label directory, automation rule editor, notifications dialog, account dialog, and Settings. Appearance offers System/Light/Dark and lets libadwaita/GNOME provide the accent color automatically; custom CSS only styles Kernote cards, chips, badges, and label colors.
 - Local database: `~/.local/share/kernote/kernote-desktop.db` (SQLite WAL).
 - Session token: freedesktop Secret Service via `keyring`, with a `0600` fallback file (`~/.local/share/kernote/session-token`) when no keyring daemon is available.
 - Server URL: configurable from Settings or the sign-in dialog, defaulting to `http://127.0.0.1:8787` (override the default with `KERNOTE_SERVER_URL`).
@@ -32,7 +32,7 @@ crates/
 | Automation rules | Create/edit/delete/enable rules with trigger, AND conditions, action-specific fields and the same validation as the server. Automations and reminders still execute on the server scheduler. |
 | Notifications | In-app notifications dialog with unread badge and optimistic read/unread updates. |
 | Accounts & sync | Sign in/register, resend confirmation email, sign out (refuses to discard unsynced changes), session-expiry re-auth preserving local data, sync status in Settings only. |
-| Appearance | System/Light/Dark plus emerald/ocean/violet/rose/amber accent palettes using libadwaita named colors and custom CSS tokens. |
+| Appearance | System/Light/Dark; accent color follows GNOME/libadwaita automatically (the existing synced account accent value is preserved when changing theme on desktop). |
 | Developer tools | Local stats, SQLite path, and JSON backup export in Settings. |
 
 ## 🛠️ Build & run
@@ -71,3 +71,4 @@ Packaging metadata lives in `crates/desktop/resources/` (`org.kernote.Kernote.de
 - Automations, reminders, due rules, and recurrence spawning run on the server as in the web client; an offline desktop queues edits and syncs notifications when reconnected.
 - The UI is English-only, matching the current `en.json` web dictionary.
 - Native OS notifications are not wired yet; notifications are shown in-app.
+- The desktop app intentionally does not expose the web's five accent palettes: libadwaita uses the GNOME/system accent color instead.

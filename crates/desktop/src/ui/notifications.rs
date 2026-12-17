@@ -87,7 +87,11 @@ pub fn present_notifications_dialog(
                 body.set_wrap(true);
                 body.set_max_width_chars(38);
                 empty.append(&body);
-                list.append(&empty);
+                let empty_row = gtk::ListBoxRow::new();
+                empty_row.set_activatable(false);
+                empty_row.set_selectable(false);
+                empty_row.set_child(Some(&empty));
+                list.append(&empty_row);
                 return;
             }
             for notification in &notifications {
@@ -165,7 +169,11 @@ pub fn present_notifications_dialog(
                     }
                 });
                 row.append(&toggle);
-                list.append(&row);
+                let list_row = gtk::ListBoxRow::new();
+                list_row.set_activatable(false);
+                list_row.set_selectable(false);
+                list_row.set_child(Some(&row));
+                list.append(&list_row);
             }
         })
     };
@@ -193,6 +201,6 @@ pub fn present_notifications_dialog(
     }
 
     refresh_list();
-    let dialog = dialog_with_header("Notifications", &content, 440, Some(620));
+    let dialog = dialog_with_header("Notifications", &content, 440, Some(560));
     dialog.present(Some(window));
 }

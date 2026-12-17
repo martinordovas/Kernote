@@ -87,6 +87,13 @@ impl DateTimePicker {
         popover.set_child(Some(&box_));
         button.set_popover(Some(&popover));
 
+        let now = Local::now();
+        calendar.set_year(now.year());
+        calendar.set_month(now.month0() as i32);
+        calendar.set_day(now.day() as i32);
+        hour.set_value(now.hour() as f64);
+        minute.set_value(now.minute() as f64);
+
         let state = PickerState {
             label,
             calendar,

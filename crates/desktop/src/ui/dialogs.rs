@@ -189,8 +189,15 @@ pub fn present_item_editor(
 
     let labels_state: Rc<RefCell<Vec<String>>> =
         Rc::new(RefCell::new(write.labels.clone().unwrap_or_default()));
-    let colors_state: Rc<RefCell<BTreeMap<String, LabelColor>>> =
-        Rc::new(RefCell::new(write.label_colors.clone().unwrap_or_default()));
+    let colors_state: Rc<RefCell<BTreeMap<String, Option<LabelColor>>>> = Rc::new(RefCell::new(
+        write
+            .label_colors
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(key, color)| (key, Some(color)))
+            .collect(),
+    ));
 
     let checklist_state: Rc<RefCell<Vec<ChecklistEntry>>> =
         Rc::new(RefCell::new(write.checklist.clone().unwrap_or_default()));
@@ -269,8 +276,8 @@ pub fn present_item_editor(
     let dialog = dialog_with_header(
         if is_edit { "Edit note" } else { "New note" },
         &outer,
-        580,
-        Some(760),
+        560,
+        Some(700),
     );
 
     // Date changes promote notes to tasks and clear invalid recurrence.
@@ -365,11 +372,10 @@ pub fn present_item_editor(
             for label_name in labels_snapshot {
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
                 let key = label_name.to_lowercase();
-                let color = colors_state
-                    .borrow()
-                    .get(&key)
-                    .copied()
-                    .or_else(|| global_colors.get(&key).copied());
+                let color = match colors_state.borrow().get(&key) {
+                    Some(value) => *value,
+                    None => global_colors.get(&key).copied(),
+                };
                 let chip = label(&format!("#{label_name}"), "label-chip");
                 if let Some(color) = color {
                     let class = label_color_class(Some(color));
@@ -399,7 +405,9 @@ pub fn present_item_editor(
                     let holder = holder.clone();
                     let popover = popover.clone();
                     none_button.connect_clicked(move |_| {
-                        colors_state.borrow_mut().remove(&label_name.to_lowercase());
+                        colors_state
+                            .borrow_mut()
+                            .insert(label_name.to_lowercase(), None);
                         if let Some(refresh) = holder.borrow().as_ref() {
                             refresh();
                         }
@@ -417,7 +425,7 @@ pub fn present_item_editor(
                     color_item.connect_clicked(move |_| {
                         colors_state
                             .borrow_mut()
-                            .insert(label_name.to_lowercase(), color);
+                            .insert(label_name.to_lowercase(), Some(color));
                         if let Some(refresh) = holder.borrow().as_ref() {
                             refresh();
                         }
@@ -528,7 +536,7 @@ pub fn present_item_editor(
                 let key = label_name.to_lowercase();
                 if !colors_state.borrow().contains_key(&key) {
                     if let Some(color) = global_colors.get(&key) {
-                        colors_state.borrow_mut().insert(key, *color);
+                        colors_state.borrow_mut().insert(key, Some(*color));
                     }
                 }
             }
@@ -624,11 +632,16 @@ pub fn present_item_editor(
                     done: false,
                 });
             }
-            let mut colors = colors_state.borrow().clone();
+            let color_draft = colors_state.borrow().clone();
+            let mut colors = BTreeMap::new();
             for label_name in &labels {
                 let key = label_name.to_lowercase();
-                if let Some(color) = global_colors.get(&key) {
-                    colors.entry(key).or_insert(*color);
+                let color = match color_draft.get(&key) {
+                    Some(value) => *value,
+                    None => global_colors.get(&key).copied(),
+                };
+                if let Some(color) = color {
+                    colors.insert(key, color);
                 }
             }
             let remind_at = remind_picker.value();

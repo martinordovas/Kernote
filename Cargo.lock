@@ -1227,10 +1227,10 @@ dependencies = [
  "kernote-core",
  "kernote-desktop-core",
  "libadwaita",
- "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

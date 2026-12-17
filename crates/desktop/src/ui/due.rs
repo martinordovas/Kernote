@@ -1,10 +1,11 @@
 //! Dated notes grouped into Overdue, Today, and Upcoming.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use chrono::{Local, Utc};
 use gtk::prelude::*;
-use kernote_core::ItemStatus;
+use kernote_core::{Item, ItemStatus};
 use kernote_desktop_core::normalize::item_schedule_anchor;
 use kernote_desktop_core::ClientSnapshot;
 use libadwaita as adw;
@@ -18,6 +19,7 @@ pub struct DuePage {
     window: adw::ApplicationWindow,
     sender: async_channel::Sender<Command>,
     content: gtk::Box,
+    last_items: RefCell<Option<Vec<Item>>>,
     show_notes: Rc<dyn Fn()>,
 }
 
@@ -47,16 +49,18 @@ impl DuePage {
             window: window.clone(),
             sender: sender.clone(),
             content,
+            last_items: RefCell::new(None),
             show_notes,
         }
     }
 
     pub fn refresh(&self, snapshot: &ClientSnapshot) {
+        if self.last_items.borrow().as_ref() == Some(&snapshot.items) {
+            return;
+        }
+        *self.last_items.borrow_mut() = Some(snapshot.items.clone());
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
-            if child.is::<gtk::Box>() {
-                // keep scanning; header is removed too and re-added below
-            }
         }
         self.content.append(&page_heading(
             "Due & reminders",

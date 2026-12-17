@@ -1,5 +1,7 @@
 //! Automation rules management page.
 
+use std::cell::RefCell;
+
 use adw::prelude::*;
 use gtk::prelude::*;
 use kernote_core::Rule;
@@ -15,6 +17,7 @@ pub struct RulesPage {
     window: adw::ApplicationWindow,
     sender: async_channel::Sender<Command>,
     content: gtk::Box,
+    last_rules: RefCell<Option<Vec<Rule>>>,
 }
 
 impl RulesPage {
@@ -35,10 +38,15 @@ impl RulesPage {
             window: window.clone(),
             sender: sender.clone(),
             content,
+            last_rules: RefCell::new(None),
         }
     }
 
     pub fn refresh(&self, snapshot: &ClientSnapshot) {
+        if self.last_rules.borrow().as_ref() == Some(&snapshot.rules) {
+            return;
+        }
+        *self.last_rules.borrow_mut() = Some(snapshot.rules.clone());
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }

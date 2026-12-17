@@ -39,7 +39,9 @@ fn present_account_dialog(
 
     let avatar = gtk::Label::new(Some(&avatar_initials(user)));
     avatar.add_css_class("avatar");
+    avatar.add_css_class("account-avatar");
     avatar.set_halign(gtk::Align::Center);
+    avatar.set_valign(gtk::Align::Center);
     avatar.set_size_request(64, 64);
     content.append(&avatar);
 
@@ -90,10 +92,14 @@ fn present_account_dialog(
                     let result = await_reply(reply_rx).await;
                     button.set_sensitive(true);
                     button.set_label("Resend confirmation email");
+                    status.remove_css_class("hint-text");
+                    status.remove_css_class("error-box");
                     match result {
-                        Ok(()) => status.set_text("Confirmation email sent."),
+                        Ok(()) => {
+                            status.add_css_class("hint-text");
+                            status.set_text("Confirmation email sent.");
+                        }
                         Err(error) => {
-                            status.remove_css_class("hint-text");
                             status.add_css_class("error-box");
                             status.set_text(&error);
                         }
@@ -185,8 +191,7 @@ fn present_sign_in_dialog(
     content.set_margin_start(22);
     content.set_margin_end(22);
 
-    let title = label("Welcome to Kernote", "section-title");
-    title.add_css_class("page-title");
+    let title = label("Welcome to Kernote", "dialog-title");
     content.append(&title);
     let hint = label(
         "Optional — you can keep using Kernote without an account.",

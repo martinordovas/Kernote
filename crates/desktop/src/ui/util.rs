@@ -4,7 +4,7 @@ use chrono::{DateTime, Datelike, Local, Timelike, Utc};
 use gtk::prelude::*;
 use kernote_core::{
     Item, ItemStatus, LabelColor, Recurrence, ReminderWeekday, RuleAction, RuleCondition,
-    RuleConfig, RuleTrigger, ThemePreference, UserPublic,
+    RuleConfig, RuleTrigger, UserPublic,
 };
 
 use crate::service::Command;
@@ -18,8 +18,8 @@ pub fn send_command(sender: &async_channel::Sender<Command>, command: Command) {
 pub fn label(text: &str, css_class: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
     label.set_xalign(0.0);
-    if !css_class.is_empty() {
-        label.add_css_class(css_class);
+    for class in css_class.split_whitespace() {
+        label.add_css_class(class);
     }
     label
 }
@@ -66,24 +66,6 @@ pub fn recurrence_label(recurrence: Recurrence) -> &'static str {
         Recurrence::Daily => "Daily",
         Recurrence::Weekly => "Weekly",
         Recurrence::Monthly => "Monthly",
-    }
-}
-
-pub fn theme_label(theme: ThemePreference) -> &'static str {
-    match theme {
-        ThemePreference::System => "System",
-        ThemePreference::Light => "Light",
-        ThemePreference::Dark => "Dark",
-    }
-}
-
-pub fn accent_label(accent: kernote_core::AccentColor) -> &'static str {
-    match accent {
-        kernote_core::AccentColor::Emerald => "Emerald",
-        kernote_core::AccentColor::Blue => "Ocean",
-        kernote_core::AccentColor::Violet => "Violet",
-        kernote_core::AccentColor::Rose => "Rose",
-        kernote_core::AccentColor::Amber => "Amber",
     }
 }
 

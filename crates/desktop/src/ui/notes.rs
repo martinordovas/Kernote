@@ -540,6 +540,7 @@ struct NotesState {
     filters_flow: gtk::FlowBox,
     items_area: gtk::Box,
     completed_open: Cell<bool>,
+    initialized: Cell<bool>,
     label_colors: Rc<RefCell<BTreeMap<String, LabelColor>>>,
 }
 
@@ -595,6 +596,7 @@ impl NotesPage {
             filters_flow,
             items_area,
             completed_open: Cell::new(false),
+            initialized: Cell::new(false),
             label_colors,
         });
         Self {
@@ -604,9 +606,16 @@ impl NotesPage {
     }
 
     pub fn refresh(&self, snapshot: &ClientSnapshot) {
+        let changed = !self.state.initialized.get() || {
+            let previous = self.state.snapshot.borrow();
+            previous.items != snapshot.items || previous.label_colors != snapshot.label_colors
+        };
         *self.state.snapshot.borrow_mut() = snapshot.clone();
         *self.state.label_colors.borrow_mut() = snapshot.label_colors.clone();
-        rebuild(self.state.clone());
+        self.state.initialized.set(true);
+        if changed {
+            rebuild(self.state.clone());
+        }
     }
 
     pub fn refresh_from_cached(&self) {

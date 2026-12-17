@@ -22,6 +22,25 @@ use ui::theme::ThemeController;
 use ui::util::{avatar_initials, send_command};
 
 fn main() -> gtk::glib::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--version") {
+        println!("kernote-desktop {}", env!("CARGO_PKG_VERSION"));
+        return gtk::glib::ExitCode::SUCCESS;
+    }
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!(
+            "Kernote desktop {}\n\nUSAGE:\n    kernote-desktop [OPTIONS]\n\nOPTIONS:\n    --version    Print the version and exit\n    -h, --help   Show this help\n\nENVIRONMENT:\n    KERNOTE_SERVER_URL    Default API base URL (default: http://127.0.0.1:8787)\n    RUST_LOG              Tracing filter for desktop warnings/errors\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        return gtk::glib::ExitCode::SUCCESS;
+    }
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new("kernote_desktop=warn,kernote_desktop_core=warn")
+    });
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .try_init();
     let _ = adw::init();
     let app = adw::Application::builder()
         .application_id("org.kernote.Kernote")
@@ -50,12 +69,7 @@ impl AppUi {
             .as_ref()
             .map(|settings| settings.theme)
             .unwrap_or(snapshot.local_theme);
-        let effective_accent = snapshot
-            .settings
-            .as_ref()
-            .map(|settings| settings.accent)
-            .unwrap_or(snapshot.local_accent);
-        self.theme.apply(effective_theme, effective_accent);
+        self.theme.apply(effective_theme);
 
         let unread = snapshot
             .notifications
@@ -81,6 +95,7 @@ impl AppUi {
 
         if let Some(user) = snapshot.user.as_ref().filter(|_| snapshot.authenticated) {
             self.account_button.set_label(&avatar_initials(user));
+            self.account_button.remove_css_class("pill");
             self.account_button.add_css_class("avatar");
             self.account_button.set_tooltip_text(Some(&format!(
                 "Account: {}",
@@ -89,6 +104,7 @@ impl AppUi {
         } else {
             self.account_button.set_label("Sign in");
             self.account_button.remove_css_class("avatar");
+            self.account_button.add_css_class("pill");
             self.account_button.set_tooltip_text(Some("Account"));
         }
 
@@ -111,13 +127,14 @@ fn build_ui(app: &adw::Application) {
         .recv_blocking()
         .unwrap_or_else(|_| ClientSnapshot::default());
 
+    gtk::Window::set_default_icon_name("org.kernote.Kernote");
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Kernote")
-        .default_width(1180)
-        .default_height(800)
-        .width_request(760)
-        .height_request(520)
+        .default_width(1240)
+        .default_height(780)
+        .width_request(980)
+        .height_request(540)
         .build();
 
     let stack = adw::ViewStack::new();
@@ -192,12 +209,17 @@ fn build_ui(app: &adw::Application) {
 
     let search_entry = gtk::SearchEntry::new();
     search_entry.set_placeholder_text(Some("Search notes and labels…"));
-    search_entry.set_width_chars(20);
+    search_entry.set_width_chars(16);
     {
         let search = search.clone();
         let notes = notes.clone();
+        let stack = stack.clone();
         search_entry.connect_search_changed(move |entry| {
-            *search.borrow_mut() = entry.text().to_string();
+            let query = entry.text().to_string();
+            if !query.trim().is_empty() {
+                stack.set_visible_child_name("notes");
+            }
+            *search.borrow_mut() = query;
             notes.refresh_from_cached();
         });
     }

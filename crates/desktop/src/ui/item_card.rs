@@ -203,8 +203,15 @@ pub fn build_item_card(
         || item.recurrence != kernote_core::Recurrence::None
         || !item.labels.is_empty();
     if has_meta {
-        let meta = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let meta = gtk::FlowBox::new();
+        meta.set_selection_mode(gtk::SelectionMode::None);
+        meta.set_homogeneous(false);
+        meta.set_max_children_per_line(6);
+        meta.set_min_children_per_line(1);
+        meta.set_column_spacing(4);
+        meta.set_row_spacing(4);
         meta.set_halign(gtk::Align::Start);
+        meta.set_valign(gtk::Align::Start);
         if item.due_at.is_some() {
             let badge = gtk::Label::new(Some(&format!(
                 "Due {}",
@@ -216,7 +223,7 @@ pub fn build_item_card(
             } else {
                 "badge-date"
             });
-            meta.append(&badge);
+            meta.insert(&badge, -1);
         }
         if item.remind_at.is_some() {
             let mut text = format!("Reminder {}", format_compact_datetime(item.remind_at));
@@ -231,13 +238,13 @@ pub fn build_item_card(
             } else if !done {
                 badge.add_css_class("badge-date");
             }
-            meta.append(&badge);
+            meta.insert(&badge, -1);
         }
         let recurrence = recurrence_label(item.recurrence);
         if !recurrence.is_empty() {
             let badge = gtk::Label::new(Some(recurrence));
             badge.add_css_class("badge");
-            meta.append(&badge);
+            meta.insert(&badge, -1);
         }
         for label in &item.labels {
             let key = label.to_lowercase();
@@ -249,7 +256,7 @@ pub fn build_item_card(
                     chip.add_css_class(class);
                 }
             }
-            meta.append(&chip);
+            meta.insert(&chip, -1);
         }
         card.append(&meta);
     }

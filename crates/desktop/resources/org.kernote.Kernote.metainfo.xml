@@ -8,6 +8,9 @@
     <p>It works locally without an account and can optionally sync notes, rules, notifications, and appearance settings across devices.</p>
   </description>
   <launchable type="desktop-id">org.kernote.Kernote.desktop</launchable>
+  <developer id="org.kernote">
+    <name>Kernote contributors</name>
+  </developer>
   <provides>
     <binary>kernote-desktop</binary>
   </provides>
@@ -16,6 +19,6 @@
   <project_license>MIT</project_license>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="1.1.0" date="2026-12-17"/>
+    <release version="0.1.0" date="2026-12-17"/>
   </releases>
 </component>
