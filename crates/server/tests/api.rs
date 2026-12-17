@@ -8,7 +8,9 @@ use kernote_core::{SyncRequest, SyncResponse};
 use kernote_server::automations::run_scheduler_tick;
 use kernote_server::db;
 use kernote_server::util::ts;
-use kernote_server::{build_app, AppState, AuthRateLimit, Mailer, RateLimiter};
+use kernote_server::{
+    build_app, build_app_with_origins, AppState, AuthRateLimit, Mailer, RateLimiter,
+};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tower::ServiceExt;
@@ -243,6 +245,82 @@ async fn health_and_openapi_are_served() {
     let (status, missing) = server.get("/api/nope").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(missing["code"], "not_found");
+}
+
+#[tokio::test]
+async fn cors_is_disabled_by_default_and_limited_to_configured_origins() {
+    let pool = db::connect_in_memory().await.unwrap();
+    let make_state = || AppState {
+        pool: pool.clone(),
+        mailer: Mailer::disabled(),
+        rate_limiter: RateLimiter::default(),
+    };
+
+    let app = build_app_with_origins(
+        make_state(),
+        Some("http://app.example, https://second.example, not-a-url"),
+    );
+    let allowed = Request::builder()
+        .method(Method::GET)
+        .uri("/api/health")
+        .header("origin", "http://app.example")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(allowed).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|value| value.to_str().ok()),
+        Some("http://app.example")
+    );
+
+    let disallowed = Request::builder()
+        .method(Method::GET)
+        .uri("/api/health")
+        .header("origin", "http://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(disallowed).await.unwrap();
+    assert!(response
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
+
+    let preflight = Request::builder()
+        .method(Method::OPTIONS)
+        .uri("/api/health")
+        .header("origin", "https://second.example")
+        .header("access-control-request-method", "GET")
+        .header(
+            "access-control-request-headers",
+            "authorization,content-type",
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(preflight).await.unwrap();
+    assert!(response.status().is_success());
+    assert_eq!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|value| value.to_str().ok()),
+        Some("https://second.example")
+    );
+
+    let no_cors = build_app_with_origins(make_state(), None);
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/api/health")
+        .header("origin", "http://app.example")
+        .body(Body::empty())
+        .unwrap();
+    let response = no_cors.oneshot(request).await.unwrap();
+    assert!(response
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
 }
 
 #[tokio::test]

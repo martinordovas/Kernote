@@ -115,6 +115,7 @@ Environment variables:
 | `KERNOTE_SMTP_PORT` | `1025` | SMTP port (Mailpit default) |
 | `KERNOTE_SMTP_FROM` | `Kernote <no-reply@kernote.local>` | Sender address |
 | `KERNOTE_PUBLIC_URL` | `http://localhost:4300` | Web app base URL used in confirmation links |
+| `KERNOTE_CORS_ORIGINS` | unset | Comma-separated exact browser origins allowed to call the API cross-origin; leave unset for same-origin production |
 | `RUST_LOG` | `kernote_server=info,tower_http=info` | Tracing filter |
 
 The built-in mail client speaks plain unauthenticated SMTP, which is what Mailpit exposes locally. Registration still succeeds if mail delivery fails (the error is logged); the signed-in account dialog shows a “Confirm your email” notice with a resend action, which reports delivery failures. Confirmation links use single-use, hashed 24-hour tokens stored in SQLite; existing accounts are grandfathered as confirmed by migration `0004_email_verification.sql`. Sign-in is not blocked while an email is unconfirmed. Auth endpoints use an in-memory sliding-window limiter keyed by client IP (`X-Forwarded-For`/`X-Real-IP`) and account, returning `429` with `ApiError` and `Retry-After` (defaults per 15 minutes: login 10 per account/30 per IP, register 10 per IP, verify 30 per IP, resend 3 per account/10 per IP). Login performs a dummy Argon2 check for unknown emails so timing does not reveal whether an account exists; duplicate-email registration still returns `409` as an explicitly documented enumeration trade-off (registration auto-signs-in and is rate-limited).
@@ -143,14 +144,15 @@ npm run build
 
 Serve `web/dist/web/browser` with any static host that:
 1. falls back to `index.html` for client-side routes (`/notes`, `/due`, `/labels`, `/rules`, `/verify-email`);
-2. forwards `/api/*` to the Kernote server.
+2. forwards `/api/*` to the Kernote server;
+3. sets security headers (CSP with `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, nosniff, frame-ancestors/X-Frame-Options, Referrer-Policy, Permissions-Policy, HSTS); `scripts/deploy-preprod.sh` generates the reference Nginx snippet.
 
 The production build registers an Angular service worker (`ngsw-worker.js`) that precaches only the app shell (HTML, JS, CSS, manifest, and bundled DM Sans `.woff2` files under `/fonts/`). IndexedDB holds the data, and `/api/**` is never cached by the worker, so the app opens offline (with its fonts) and queues changes until the server is reachable again. Sync status, pending counts, last-sync time, errors, and the manual “Sync now” button live in **Settings**.
 
 ### Language dictionary & dark mode
 
 - All UI text is referenced through `I18nService.t(...)`; keys are compile-time checked against `web/src/app/i18n/en.json`. Route titles are dictionary keys resolved by `KernoteTitleStrategy`.
-- `ThemeService` defaults to `system`: CSS uses `light-dark()` with `color-scheme: light dark`, so `prefers-color-scheme` switches the Material 3 palette automatically. The Settings Appearance card lets you override System/Light/Dark per device (`localStorage` key `kernote.theme`); a tiny inline script in `index.html` applies the override before first paint.
+- `ThemeService` defaults to `system`: CSS uses `light-dark()` with `color-scheme: light dark`, so `prefers-color-scheme` switches the Material 3 palette automatically. The Settings Appearance card lets you override System/Light/Dark per device (`localStorage` key `kernote.theme`); the external `web/public/theme-init.js` script loaded from `index.html` applies the override before first paint without requiring inline-script CSP exceptions.
 - Colors, typography, radii, and elevation are semantic Material tokens in `web/src/styles.css` (`surface*`, `on-surface*`, `primary*`, `secondary-container`, `error*`, `outline*`, `elevation-*`); components use those tokens rather than fixed light/dark colors.
 
 ### Debug in VS Code
