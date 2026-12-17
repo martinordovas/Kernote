@@ -1,5 +1,8 @@
 # Kernote sync and automation rules
 
+> [!NOTE]
+> Part of the [documentation hub](README.md). For user-facing guides see the [Kernote Wiki](https://github.com/martinordovas/Kernote/wiki).
+
 This is the reference for the data model, incremental sync protocol, offline outbox behavior, reminders, recurrence, and the automation rule DSL. Wire schemas live in `crates/core/src/models.rs` and the generated contract (`openapi.json` / `web/src/app/core/api.types.ts`).
 
 ## 1. Unified item model
