@@ -36,6 +36,7 @@ Kernote is a local-first system split into three layers:
 | `crates/core` | No Axum/SQLx dependencies. Shared wire models (`ToSchema`), validation/normalization, pure automation evaluation, schedule bucket math, recurrence arithmetic, message rendering. Reusable by future native clients or tooling. |
 | `crates/server` | Axum router, optional-account auth (Argon2 + bearer sessions + SMTP email confirmation), SQLx SQLite pool + embedded migrations, user-scoped repositories, sync services, scheduler, background loop, OpenAPI generation, binary entrypoint. |
 | `web` | Angular 22 standalone app with signals, IndexedDB, outbox sync, service worker app shell, component tests. |
+| `mobile` | Flutter client (Android + iOS) speaking the same `/api/sync` protocol: hand-written Dart wire models guarded by `test/contract_test.dart`, Drift SQLite persistence, a line-for-line port of the optimistic store/outbox/`applySync` engine, sync loop, optional accounts, local reminder scheduling, Material 3 UI. |
 | `openapi.json` | Generated OpenAPI 3.1 contract; served at `/api/openapi.json`. |
 | `docs` | Docs hub, getting started, configuration, development, deployment, architecture, sync/rules and CI/CD references. |
 | `wiki` | GitHub Wiki source pages (user guides + deployment/configuration/troubleshooting). |
@@ -273,3 +274,60 @@ Completion and label-added rules execute inside the direct write transaction (`u
 - Rust GTK client: add a workspace member (e.g. `crates/gtk-client`) depending on `kernote-core` for models/validation/rule summaries; talk to the same `/api/sync` protocol or share the database read-only. No server or contract breakage needed.
 - Android/native client: implement the same cursor + outbox semantics against `openapi.json`; entity IDs are client-generated UUIDs, timestamps are UTC RFC 3339.
 - New endpoints/models: follow `.agents/skills/kernote-api-contract/SKILL.md` and regenerate the contract.
+
+## Flutter mobile client (`mobile/`)
+
+The Flutter app is a second client for the same contract. It was built as a
+faithful port of the web client's offline engine so both apps behave
+identically against one server:
+
+- **Wire models are hand-written Dart** (`mobile/lib/core/models/`), not code
+  generated. `test/contract_test.dart` pins them to `openapi.json`: enum
+  values, serialization key sets, required fields, mutation ops, and rule
+  trigger/action type tags. A Rust contract change breaks `flutter test` until
+  the Dart models catch up (the same freshness guarantee `npm run check:api`
+  gives the web app). Generators for OpenAPI 3.1 → Dart were evaluated and
+  rejected for their uneven 3.1 support; the sync surface is small enough that
+  hand-written models plus the contract test are cheaper and more honest.
+- **Persistence** mirrors IndexedDB with a Drift/SQLite database
+  (`mobile/lib/core/db/`): one JSON row per entity (items, rules,
+  notifications), one row per outbox entry keyed `entity:id`, and a meta
+  key/value table for `cursor`, `last_synced_at`, and cached account settings.
+  `KernoteDb.write(PersistPlan)` applies puts/deletes in one transaction.
+- **`KernoteStore`** (`mobile/lib/core/store/`) is a line-for-line port of the
+  web store: same optimistic actions, same outbox coalescing with `queuedAt`
+  ordering and in-flight `token` checks, same `applySync` resolution (applied +
+  token mismatch rebasing, compensating deletes, conflict/rejected server-wins,
+  cursor reset recovery, guest adoption, sign-out reset). Store tests port the
+  web `kernote-store.spec.ts` scenarios.
+- **`SyncService`** (`mobile/lib/core/sync/`) ports the web sync loop:
+  350 ms debounce on local mutations, 15 s poll while resumed, single-flight
+  with reruns, 500-mutation / ~1 MiB push batches, transient-only exponential
+  backoff (2 s → 30 s), cursor-ahead resync, and `connectivity_plus` /
+  lifecycle triggers. Status is surfaced only in Settings.
+- **Auth** (`mobile/lib/core/auth/`) stores the opaque bearer token and cached
+  user in Keychain/Keystore (`flutter_secure_storage`), supports
+  register/login/logout, guest adoption on first sign-in, account-mismatch
+  rejection, and 401 recovery that preserves the cache and outbox. Email
+  confirmation supports resend plus pasting the `#token=...` value from the
+  web-style confirmation link (no mobile deep link is registered yet).
+- **Reminders are scheduled on-device** (`mobile/lib/core/notifications/`):
+  after every store change or sync, the next `remind_at` of each open,
+  non-archived item becomes a local OS notification (weekly reminders repeat
+  by weekday/time). Fresh server notifications arriving via sync are shown
+  immediately. The planner (`planReminders`) is pure and unit-tested; plugin
+  failures degrade to in-app behavior only.
+- **Appearance** mirrors the web tokens: system/light/dark theme and the five
+  accent palettes, stored in device preferences and synced through the account
+  settings singleton (local edits queue `upsert_settings`; synced values are
+  applied without echo).
+- **Server URL** is user-editable in Settings (Kernote is self-hosted; the web
+  app assumes same-origin `/api`). Defaults: `http://10.0.2.2:8787` on the
+  Android emulator, `http://localhost:8787` elsewhere. Plain-HTTP local
+  servers are allowed via `usesCleartextTraffic` (Android) and an ATS
+  exception (iOS).
+- **CI** adds a `mobile` job (`flutter analyze`, `flutter test`, debug APK
+  build on ubuntu-latest). iOS builds need macOS/Xcode and are out of scope
+  for CI; the Dart code and project files are platform-complete.
+- Known v1 limits: no push channel (reminder delivery depends on on-device
+  scheduling until the server gains one), no email deep link, and no iOS CI.
