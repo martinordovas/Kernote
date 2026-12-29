@@ -73,7 +73,7 @@ String nextLocalReminderForWeekdays(List<ReminderWeekday> weekdays,
   final iso = formatUtcIso(base);
   if (weekdays.isEmpty) return toLocalInput(iso);
   final aligned = alignReminderWeekday(
-      iso, weekdays, localUtcOffsetMinutes(DateTime.now()));
+      iso, weekdays, localUtcOffsetMinutes(base.toLocal()));
   return toLocalInput(aligned);
 }
 
@@ -125,8 +125,9 @@ ItemWrite normalizeItemWrite(ItemWrite write) {
   );
   int? remindUtcOffsetMinutes;
   if (weekdays.isNotEmpty && remindAt != null) {
-    remindUtcOffsetMinutes =
-        write.remindUtcOffsetMinutes ?? localUtcOffsetMinutes(DateTime.now());
+    // Zone offset at the reminder instant (DST-aware), like the web client.
+    remindUtcOffsetMinutes = write.remindUtcOffsetMinutes ??
+        localUtcOffsetMinutes(DateTime.parse(remindAt).toLocal());
     remindAt = alignReminderWeekday(remindAt, weekdays, remindUtcOffsetMinutes);
   } else {
     weekdays = [];
@@ -243,10 +244,30 @@ Rule optimisticRuleFromWrite(
       deletedAt: existing?.deletedAt,
     );
 
-/// Deep-copy a config (also replaces any lone surrogates in strings).
-RuleConfig _deepCopyConfig(RuleConfig config) => RuleConfig.fromJson(
-      jsonDecode(jsonEncode(config.toJson())) as Map<String, Object?>,
-    );
+/// Deep-copy a config, replacing any lone surrogates in strings with U+FFFD
+/// so strict parsers (`serde_json`) always accept the payload. A plain
+/// `jsonEncode`/`jsonDecode` round trip preserves lone surrogates, so every
+/// string is sanitized explicitly.
+RuleConfig _deepCopyConfig(RuleConfig config) {
+  final decoded = jsonDecode(jsonEncode(config.toJson()));
+  return RuleConfig.fromJson(
+      _sanitizeWellFormed(decoded) as Map<String, Object?>);
+}
+
+Object? _sanitizeWellFormed(Object? value) {
+  if (value is String) return wellFormedText(value);
+  if (value is List) {
+    return [for (final entry in value) _sanitizeWellFormed(entry)];
+  }
+  if (value is Map) {
+    final result = <String, Object?>{};
+    for (final entry in value.entries) {
+      result[entry.key.toString()] = _sanitizeWellFormed(entry.value);
+    }
+    return result;
+  }
+  return value;
+}
 
 // ---------------------------------------------------------------------------
 // View helpers

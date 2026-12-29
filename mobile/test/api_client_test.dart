@@ -93,7 +93,7 @@ void main() {
       fail('expected ApiRequestError');
     } on ApiRequestError catch (error) {
       expect(error.status, 0);
-      expect(error.code, 'network_error');
+      expect(error.code, 'request_failed');
     }
   });
 

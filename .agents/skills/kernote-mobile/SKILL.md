@@ -33,6 +33,7 @@ The Flutter app is a second client for the same OpenAPI contract (`openapi.json`
 6. All visible text goes in `mobile/lib/core/i18n/strings.dart` (same keys as the web dictionary); no literals in views.
 7. Platform behavior: the Android build needs core-library desugaring (`com.android.tools:desugar_jdk_libs`) for `flutter_local_notifications`; reminder permissions are declared in the Android manifest and requested at runtime. iOS files are maintained but only buildable on macOS.
 8. After changing `kernote_database.dart` (tables), run `dart run build_runner build --delete-conflicting-outputs` and commit the regenerated `.g.dart` file.
+9. Launcher icons are generated, never hand-edited: the sources are the SVGs in `mobile/assets/icon/` (full-bleed master + adaptive foreground with safe-zone padding); after editing them, re-render both PNGs and run `dart run flutter_launcher_icons` (config in `pubspec.yaml`).
 
 ## Verify
 

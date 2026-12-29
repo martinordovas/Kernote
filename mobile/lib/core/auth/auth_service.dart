@@ -138,6 +138,12 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  /// Recover a stored token that lost its cached user (e.g. corrupt storage)
+  /// once connectivity returns, mirroring the web client's `online` listener.
+  Future<void> validateSessionIfTokenWithoutUser() async {
+    if (_api.hasToken && _user == null) await validateSession();
+  }
+
   Future<void> login(String email, String password) async {
     final response =
         await _api.login(LoginRequest(email: email.trim(), password: password));
@@ -167,7 +173,7 @@ class AuthService extends ChangeNotifier {
     } catch (_) {
       // Local sign-out must still succeed if the server is unreachable.
     }
-    _clearSession();
+    await _clearSession();
     await _clearPendingReauth();
     await _store.resetForAnonymous();
   }
@@ -177,7 +183,7 @@ class AuthService extends ChangeNotifier {
   /// top of the same store and sync resumes where it left off.
   Future<void> handleUnauthorized() async {
     final previousUser = _user;
-    _clearSession();
+    await _clearSession();
     if (previousUser != null) {
       await _writePendingReauth(previousUser);
       _reauthEmail = previousUser.email;
@@ -234,7 +240,7 @@ class AuthService extends ChangeNotifier {
     }
     await _clearPendingReauth();
     _reauthEmail = null;
-    _api.setToken(response.token);
+    await _api.setToken(response.token);
     _saveUser(response.user);
   }
 
@@ -244,10 +250,10 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _clearSession() {
-    _api.setToken(null);
+  Future<void> _clearSession() async {
+    await _api.setToken(null);
     _user = null;
-    _storage.delete(_userKey);
+    await _storage.delete(_userKey);
     notifyListeners();
   }
 

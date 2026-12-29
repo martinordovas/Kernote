@@ -20,6 +20,7 @@ import 'package:flutter/foundation.dart';
 import '../api/api_client.dart';
 import '../auth/auth_service.dart';
 import '../db/outbox_entry.dart';
+import '../i18n/strings.dart';
 import '../models/sync.dart';
 import '../store/kernote_store.dart';
 
@@ -113,6 +114,23 @@ class SyncService extends ChangeNotifier {
         unawaited(syncNow());
       }
     });
+    unawaited(_boot());
+  }
+
+  /// First-run connectivity probe: `onConnectivityChanged` only emits on
+  /// transitions, so a boot-offline device would otherwise attempt the
+  /// network and surface a spurious error instead of the offline status.
+  Future<void> _boot() async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      _online = results.any((result) => result != ConnectivityResult.none);
+    } catch (_) {
+      // Keep the optimistic default when the probe fails.
+    }
+    if (!_online) {
+      _setStatus(SyncStatus.offline);
+      return;
+    }
     unawaited(syncNow());
   }
 
@@ -209,7 +227,7 @@ class SyncService extends ChangeNotifier {
       }
     } catch (error) {
       debugPrint('Kernote: sync failed. $error');
-      _fail('Sync failed');
+      _fail(I18n.en.t('settings.sync.syncFailed'));
       _retryAttempt = 0;
       _clearRetry();
     } finally {
@@ -291,6 +309,8 @@ class SyncService extends ChangeNotifier {
     _online = true;
     _errorMessage = null;
     notifyListeners();
+    // A stored token without a cached user self-heals once back online.
+    unawaited(_auth.validateSessionIfTokenWithoutUser());
     unawaited(syncNow());
   }
 

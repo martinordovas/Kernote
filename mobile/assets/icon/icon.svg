@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#00805F"/>
+      <stop offset="1" stop-color="#004B3A"/>
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed background (launchers apply their own corner masks). -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- Note sheet with a folded top-right corner. -->
+  <path d="M296 172 L648 172 L812 336 L812 788 Q812 852 748 852 L296 852 Q232 852 232 788 L232 236 Q232 172 296 172 Z"
+        fill="#FFFFFF"/>
+  <!-- Folded flap (back side of the corner, lightly tinted). -->
+  <path d="M648 172 L812 172 L812 336 Z" fill="#CBE9DC"/>
+  <!-- Note lines in Kernote green. -->
+  <g stroke="#006B52" stroke-width="34" stroke-linecap="round">
+    <line x1="324" y1="440" x2="676" y2="440"/>
+    <line x1="324" y1="560" x2="676" y2="560"/>
+    <line x1="324" y1="680" x2="600" y2="680"/>
+  </g>
+</svg>

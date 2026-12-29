@@ -83,6 +83,62 @@ List<ReminderPlan> planReminders(List<Item> items, DateTime nowUtc) {
   return plans;
 }
 
+/// Decision output of [planFreshAlerts].
+class FreshAlertPlan {
+  const FreshAlertPlan({
+    required this.toShow,
+    required this.seen,
+    required this.bootstrapSeen,
+  });
+
+  final List<Notification> toShow;
+  final Set<String> seen;
+  final bool bootstrapSeen;
+}
+
+/// Pure planner for fresh notification alerts.
+///
+/// The first call after boot (or after a local reset, signalled by an empty
+/// notification list) marks every current notification seen without alerting,
+/// so account history never replays on a fresh device. Afterwards only recent
+/// unread arrivals (created within the last 5 minutes, up to 1 minute in the
+/// future) are shown, mirroring the web client's bootstrap and recency guards.
+/// The seen set is add-only: marking a notification unread again never
+/// re-alerts it.
+FreshAlertPlan planFreshAlerts({
+  required List<Notification> notifications,
+  required Set<String> seen,
+  required bool bootstrapSeen,
+  required DateTime nowUtc,
+}) {
+  if (notifications.isEmpty) {
+    return const FreshAlertPlan(
+        toShow: [], seen: <String>{}, bootstrapSeen: false);
+  }
+  final nextSeen = {...seen};
+  if (!bootstrapSeen) {
+    nextSeen.addAll(notifications.map((n) => n.id));
+    return FreshAlertPlan(
+        toShow: const [], seen: nextSeen, bootstrapSeen: true);
+  }
+  final windowStart = nowUtc.subtract(const Duration(minutes: 5));
+  final windowEnd = nowUtc.add(const Duration(minutes: 1));
+  final toShow = <Notification>[];
+  for (final notification in notifications) {
+    if (notification.isRead || notification.isDeleted) continue;
+    if (nextSeen.contains(notification.id)) continue;
+    nextSeen.add(notification.id);
+    final createdAt = tryParseIso(notification.createdAt);
+    if (createdAt == null ||
+        createdAt.isBefore(windowStart) ||
+        createdAt.isAfter(windowEnd)) {
+      continue;
+    }
+    toShow.add(notification);
+  }
+  return FreshAlertPlan(toShow: toShow, seen: nextSeen, bootstrapSeen: true);
+}
+
 class NotificationService extends ChangeNotifier {
   NotificationService({FlutterLocalNotificationsPlugin? plugin})
       : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
@@ -95,6 +151,7 @@ class NotificationService extends ChangeNotifier {
   bool _initialized = false;
   bool _supported = false;
   Map<int, ReminderPlan> _scheduled = {};
+  bool _bootstrapSeen = false;
   final Set<String> _seenNotificationIds = {};
 
   bool get supported => _supported;
@@ -188,17 +245,21 @@ class NotificationService extends ChangeNotifier {
   }
 
   /// Show fresh unread notifications arriving via sync, at most once each.
+  /// All decisions live in [planFreshAlerts] (pure and unit tested); this
+  /// method only performs the plugin calls for the resulting alerts.
   Future<void> alertFresh(List<Notification> notifications) async {
     if (!_supported) return;
-    final activeIds = <String>{};
-    for (final notification in notifications) {
-      activeIds.add(notification.id);
-      if (notification.isRead || notification.isDeleted) {
-        _seenNotificationIds.remove(notification.id);
-        continue;
-      }
-      if (_seenNotificationIds.contains(notification.id)) continue;
-      _seenNotificationIds.add(notification.id);
+    final plan = planFreshAlerts(
+      notifications: notifications,
+      seen: _seenNotificationIds,
+      bootstrapSeen: _bootstrapSeen,
+      nowUtc: DateTime.now().toUtc(),
+    );
+    _seenNotificationIds
+      ..clear()
+      ..addAll(plan.seen);
+    _bootstrapSeen = plan.bootstrapSeen;
+    for (final notification in plan.toShow) {
       try {
         await _plugin.show(
           notificationIdFor(notification.id),
@@ -210,7 +271,6 @@ class NotificationService extends ChangeNotifier {
         // Ignore.
       }
     }
-    _seenNotificationIds.removeWhere((id) => !activeIds.contains(id));
   }
 
   Future<void> cancelAll() async {
@@ -222,6 +282,7 @@ class NotificationService extends ChangeNotifier {
     }
     _scheduled = {};
     _seenNotificationIds.clear();
+    _bootstrapSeen = false;
   }
 
   NotificationDetails _details() => const NotificationDetails(

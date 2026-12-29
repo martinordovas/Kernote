@@ -58,10 +58,23 @@ class OutboxEntry {
         queuedAt: queuedAt,
       );
 
-  OutboxEntry withBaseVersion(int? version) => copyWith(
-        baseVersion: version,
-        mutation: rebaseMutation(mutation, version),
-      );
+  /// Rebase this entry onto a new server version. A null version means the
+  /// server has no entity: the entry base and the mutation's `base_version`
+  /// are both cleared so the next push re-applies as a fresh create.
+  OutboxEntry withBaseVersion(int? version) => version == null
+      ? OutboxEntry(
+          key: key,
+          token: token,
+          entity: entity,
+          entityId: entityId,
+          baseVersion: null,
+          mutation: clearMutationBaseVersion(mutation),
+          queuedAt: queuedAt,
+        )
+      : copyWith(
+          baseVersion: version,
+          mutation: rebaseMutation(mutation, version),
+        );
 }
 
 /// Rebase a mutation onto a new server version (null clears the base version).

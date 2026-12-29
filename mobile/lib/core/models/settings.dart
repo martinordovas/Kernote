@@ -24,6 +24,30 @@ class UserSettings {
         updatedAt: jsonString(json, 'updated_at') ?? '',
       );
 
+  /// Strictly parse a stored settings row; returns null unless the row is a
+  /// valid, complete payload (mirrors the web client's `isStoredSettings`
+  /// guard so a corrupt row is discarded instead of resurrected with defaults
+  /// and re-pushed).
+  static UserSettings? tryStrictFromJson(Map<String, Object?> json) {
+    final theme = ThemePreference.values
+        .where((value) => value.name == json['theme'])
+        .firstOrNull;
+    final accent = AccentColor.values
+        .where((value) => value.name == json['accent'])
+        .firstOrNull;
+    if (theme == null || accent == null) return null;
+    final version = json['version'];
+    final updatedAt = json['updated_at'];
+    if (version is! num || !version.isFinite) return null;
+    if (updatedAt is! String || updatedAt.isEmpty) return null;
+    return UserSettings(
+      theme: theme,
+      accent: accent,
+      version: version.toInt(),
+      updatedAt: updatedAt,
+    );
+  }
+
   Map<String, Object?> toJson() => {
         'theme': theme.name,
         'accent': accent.name,

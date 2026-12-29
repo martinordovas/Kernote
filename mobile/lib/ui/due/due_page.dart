@@ -42,7 +42,8 @@ class DuePage extends StatelessWidget {
           final today = <Item>[];
           final upcoming = <Item>[];
           for (final item in dated) {
-            final anchor = tryParseIso(itemScheduleAnchor(item)!)!;
+            final anchor = tryParseIso(itemScheduleAnchor(item)!);
+            if (anchor == null) continue; // Malformed timestamp: skip.
             final anchorLocal = anchor.toLocal();
             if (anchorLocal.isBefore(todayStart)) {
               overdue.add(item);

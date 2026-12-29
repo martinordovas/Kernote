@@ -453,7 +453,17 @@ class _RuleEditorSheetState extends State<RuleEditorSheet> {
                 SelectOption(_TriggerChoice.schedule,
                     i18n.t('ruleEditor.trigger.schedule')),
               ],
-              onChanged: (value) => setState(() => _trigger = value),
+              onChanged: (value) => setState(() {
+                _trigger = value;
+                // Schedule triggers only support create/notify actions; keep
+                // the action dropdown on a valid option to avoid the
+                // DropdownButton value-not-in-items assertion.
+                if (value == _TriggerChoice.schedule &&
+                    _action != _ActionChoice.create &&
+                    _action != _ActionChoice.notify) {
+                  _action = _ActionChoice.create;
+                }
+              }),
             ),
             if (_trigger == _TriggerChoice.labelAdded) ...[
               const SizedBox(height: 8),

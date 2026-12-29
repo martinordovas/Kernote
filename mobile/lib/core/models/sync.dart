@@ -226,23 +226,43 @@ class SyncResponse {
   final List<SyncResult> results;
 
   factory SyncResponse.fromJson(Map<String, Object?> json) {
+    // Row-level parsing is tolerant: one malformed row is skipped instead of
+    // aborting the whole response (mirrors the web client's pass-through).
     final items = <Item>[];
     for (final raw in jsonList(json, 'items') ?? const []) {
-      if (raw is Map<String, Object?>) items.add(Item.fromJson(raw));
+      if (raw is! Map<String, Object?>) continue;
+      try {
+        items.add(Item.fromJson(raw));
+      } catch (_) {
+        // Skip malformed rows.
+      }
     }
     final rules = <Rule>[];
     for (final raw in jsonList(json, 'rules') ?? const []) {
-      if (raw is Map<String, Object?>) rules.add(Rule.fromJson(raw));
+      if (raw is! Map<String, Object?>) continue;
+      try {
+        rules.add(Rule.fromJson(raw));
+      } catch (_) {
+        // Skip malformed rows.
+      }
     }
     final notifications = <Notification>[];
     for (final raw in jsonList(json, 'notifications') ?? const []) {
-      if (raw is Map<String, Object?>) {
+      if (raw is! Map<String, Object?>) continue;
+      try {
         notifications.add(Notification.fromJson(raw));
+      } catch (_) {
+        // Skip malformed rows.
       }
     }
     final results = <SyncResult>[];
     for (final raw in jsonList(json, 'results') ?? const []) {
-      if (raw is Map<String, Object?>) results.add(SyncResult.fromJson(raw));
+      if (raw is! Map<String, Object?>) continue;
+      try {
+        results.add(SyncResult.fromJson(raw));
+      } catch (_) {
+        // Skip malformed rows.
+      }
     }
     final settings = jsonMap(json, 'settings');
     return SyncResponse(

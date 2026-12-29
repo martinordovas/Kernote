@@ -111,11 +111,11 @@ class AppServices {
 
     // Restore the bearer token, then the cached user.
     api.restoreToken(await sessionStorage.read(_tokenKey));
-    api.onTokenChanged = (token) {
+    api.onTokenChanged = (token) async {
       if (token == null) {
-        sessionStorage.delete(_tokenKey);
+        await sessionStorage.delete(_tokenKey);
       } else {
-        sessionStorage.write(_tokenKey, token);
+        await sessionStorage.write(_tokenKey, token);
       }
     };
     await auth.restoreSession();

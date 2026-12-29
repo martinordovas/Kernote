@@ -27,6 +27,8 @@ This is a v1 feature-complete client:
 - **Self-hosted friendly** — the server URL is editable in Settings (defaults
   to `http://10.0.2.2:8787` on the Android emulator, `http://localhost:8787`
   elsewhere). Plain-HTTP local servers are allowed on both platforms.
+- **Launcher icon** — generated for Android (legacy + adaptive) and iOS from
+  `assets/icon/` by `flutter_launcher_icons` (see below).
 
 ## Requirements
 
@@ -52,6 +54,21 @@ The Dart wire models in `lib/core/models/` are hand-written and kept honest by
 and every enum match `../openapi.json` (enum values, required fields, mutation
 ops, and rule trigger/action type tags). CI runs this test, so a contract
 change in Rust fails mobile tests until the Dart models catch up.
+
+## Launcher icon
+
+The app icon (a white note with a folded corner on Kernote green, matching the
+web app's Material Symbols stroke style) lives as SVG sources in
+`assets/icon/`: `icon.svg` is the full-bleed 1024×1024 master and
+`icon_foreground.svg` the adaptive-icon glyph (already padded into the
+launcher safe zone). To regenerate the Android mipmaps and the iOS AppIcon set
+after editing the sources:
+
+```bash
+rsvg-convert -w 1024 -h 1024 assets/icon/icon.svg -o assets/icon/icon.png
+rsvg-convert -w 1024 -h 1024 assets/icon/icon_foreground.svg -o assets/icon/icon_foreground.png
+dart run flutter_launcher_icons
+```
 
 ## Known limits (v1)
 

@@ -63,7 +63,7 @@ class KernoteStore extends ChangeNotifier {
   /// Most recently updated color per lowercase label name.
   Map<String, LabelColor> get labelColors {
     final colors = <String, LabelColor>{};
-    final sorted = [..._items]..sort((a, b) {
+    final sorted = [...items]..sort((a, b) {
         final byUpdated = a.updatedAt.compareTo(b.updatedAt);
         return byUpdated != 0 ? byUpdated : a.id.compareTo(b.id);
       });
@@ -727,9 +727,10 @@ class KernoteStore extends ChangeNotifier {
     final orderedResults = [...response.results]
       ..sort((a, b) => a.mutationIndex.compareTo(b.mutationIndex));
     for (final result in orderedResults) {
-      final pushedEntry = pushed.length > result.mutationIndex
-          ? pushed[result.mutationIndex]
-          : null;
+      final pushedEntry =
+          result.mutationIndex >= 0 && pushed.length > result.mutationIndex
+              ? pushed[result.mutationIndex]
+              : null;
       if (pushedEntry == null) continue;
       final current = outbox[pushedEntry.key];
 

@@ -293,6 +293,52 @@ void main() {
       expect((entry.mutation as UpsertItemMutation).baseVersion, 4);
     });
 
+    test(
+        'clears the base version of a newer local edit when the server has no entity',
+        () async {
+      final id = store.createItem(const ItemWrite(body: 'first'))!;
+      final createPush = store.outboxSnapshot();
+      await store.applySync(
+        syncResponse(
+          cursor: 1,
+          items: [baseItem(id: id, body: 'first', version: 1)],
+          results: [appliedResult(mutationIndex: 0, id: id, version: 1)],
+        ),
+        createPush,
+      );
+
+      store.replaceItem(id, const ItemWrite(body: 'second'));
+      final pushed = store.outboxSnapshot();
+      store.replaceItem(id, const ItemWrite(body: 'third'));
+      final pending = store.outboxSnapshot().single;
+      expect(pending.baseVersion, 1);
+      expect((pending.mutation as UpsertItemMutation).baseVersion, 1);
+
+      // Server was reset behind our cursor: conflict, no authoritative entity.
+      await store.applySync(
+        syncResponse(
+          cursor: 2,
+          results: [
+            SyncResult(
+              mutationIndex: 0,
+              entity: SyncEntity.item,
+              id: id,
+              outcome: SyncOutcome.conflict,
+              version: 0,
+            ),
+          ],
+        ),
+        pushed,
+      );
+
+      // The newer edit survives and is re-queued as a fresh create.
+      expect(store.items.single.body, 'third');
+      expect(store.outboxCount, 1);
+      final rebased = store.outboxSnapshot().single;
+      expect(rebased.baseVersion, isNull);
+      expect((rebased.mutation as UpsertItemMutation).baseVersion, isNull);
+    });
+
     test('deletes a brand-new item whose create is still in flight', () async {
       final id = store.createItem(const ItemWrite(body: 'ephemeral'))!;
       final pushed = store.outboxSnapshot();

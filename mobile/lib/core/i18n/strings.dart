@@ -116,6 +116,10 @@ class I18n {
     'capture.checklistPlaceholder': 'Add a checklist item',
     'capture.labelsPlaceholder': 'work, errands',
     'capture.errorContent': 'Write a note or add a checklist item first.',
+    'capture.errorChecklistMax': 'A checklist can have at most {{max}} items.',
+    'capture.errorLabelsMax': 'An item can have at most {{max}} labels.',
+    'capture.errorSave':
+        'Kernote could not save this note. Check it and try again.',
     'itemEditor.titleNew': 'New note',
     'itemEditor.titleEdit': 'Edit note',
     'itemEditor.close': 'Close editor',
@@ -247,10 +251,20 @@ class I18n {
         'Enter the label that should trigger this rule.',
     'ruleEditor.errorScheduleRange':
         'Schedule interval must be between 1 and {{max}} minutes.',
+    'ruleEditor.errorScheduleAction':
+        'Schedule rules only support create note and notify actions.',
     'ruleEditor.errorRescheduleDelay':
         'Reschedule needs a due delay, a reminder delay, or both.',
     'ruleEditor.errorCreateTitle':
         'Enter a title for the note this rule creates.',
+    'ruleEditor.errorCreateTitleMax':
+        'The new note title can be at most 200 characters.',
+    'ruleEditor.errorCreateBodyMax':
+        'The note text can be at most 20,000 characters.',
+    'ruleEditor.errorCreateLabelsMax':
+        'A note can have at most {{max}} labels.',
+    'ruleEditor.errorCloneTitleMax':
+        'The cloned title can be at most 200 characters.',
     'ruleEditor.errorActionLabel': 'Enter a label for this action.',
     'ruleEditor.errorNotifyMax':
         'Notification messages can be at most 500 characters.',
@@ -374,6 +388,8 @@ class I18n {
         'Your email address is confirmed. You can keep using Kernote.',
     'auth.verifyEmailInvalidBody':
         'This confirmation link is no longer valid. Sign in and request a new confirmation email.',
+    'auth.showPassword': 'Show password',
+    'auth.hidePassword': 'Hide password',
     'notifications.bellLabel': 'Open notifications',
     'notifications.bellUnread': 'Open notifications, {{count}} unread',
     'account.avatarLabel': 'Account',

@@ -190,7 +190,7 @@ class KernoteDb {
     UserSettings? settings;
     if (settingsValue is Map<String, Object?>) {
       try {
-        settings = UserSettings.fromJson(sanitizeDeep(settingsValue));
+        settings = UserSettings.tryStrictFromJson(sanitizeDeep(settingsValue));
       } catch (_) {
         settings = null;
       }

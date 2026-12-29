@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import '../i18n/strings.dart';
 import '../models/auth.dart';
 import '../models/sync.dart';
 import 'api_config.dart';
@@ -43,12 +44,14 @@ class ApiClient {
   void restoreToken(String? token) => _token = token;
 
   /// Persist the token through [onTokenChanged]; the in-memory value updates
-  /// synchronously so in-flight requests can use it immediately.
-  void Function(String? token)? onTokenChanged;
+  /// synchronously so in-flight requests can use it immediately, and the
+  /// caller awaits the storage write so the session is durable when it
+  /// returns.
+  Future<void> Function(String? token)? onTokenChanged;
 
-  void setToken(String? token) {
+  Future<void> setToken(String? token) async {
     _token = token;
-    onTokenChanged?.call(token);
+    await onTokenChanged?.call(token);
   }
 
   Options _options({bool auth = true}) {
@@ -134,7 +137,7 @@ class ApiClient {
       if (response != null) {
         final status = response.statusCode ?? 0;
         var code = 'request_failed';
-        var message = 'Request failed with status $status.';
+        var message = I18n.en.t('errors.requestFailed', {'status': '$status'});
         final data = response.data;
         if (data is Map<String, Object?>) {
           final apiError = ApiError.fromJson(data);
@@ -144,16 +147,16 @@ class ApiClient {
           final apiError = ApiError.fromJson(Map<String, Object?>.from(data));
           code = apiError.code;
           message = apiError.message;
-        } else if (data is String && data.isNotEmpty) {
-          message = data;
         }
+        // Non-JSON bodies (proxies, captive portals) are never surfaced
+        // verbatim; the localized fallback above stays in place.
         throw ApiRequestError(status: status, code: code, message: message);
       }
       // No response: network-level failure (mirrors status 0 in the web app).
-      throw const ApiRequestError(
+      throw ApiRequestError(
         status: 0,
-        code: 'network_error',
-        message: 'Kernote server is unreachable.',
+        code: 'request_failed',
+        message: I18n.en.t('errors.serverUnreachable'),
       );
     }
   }
