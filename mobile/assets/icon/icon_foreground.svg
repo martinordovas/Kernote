@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Adaptive-icon foreground: glyph only, transparent, scaled into the
+       launcher safe zone (~66% of the canvas). -->
+  <g transform="translate(76.8 76.8) scale(0.85)">
+    <path d="M296 172 L648 172 L812 336 L812 788 Q812 852 748 852 L296 852 Q232 852 232 788 L232 236 Q232 172 296 172 Z"
+          fill="#FFFFFF"/>
+    <path d="M648 172 L812 172 L812 336 Z" fill="#CBE9DC"/>
+    <g stroke="#006B52" stroke-width="34" stroke-linecap="round">
+      <line x1="324" y1="440" x2="676" y2="440"/>
+      <line x1="324" y1="560" x2="676" y2="560"/>
+      <line x1="324" y1="680" x2="600" y2="680"/>
+    </g>
+  </g>
+</svg>

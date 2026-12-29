@@ -12,6 +12,7 @@
 | ⚙️ **Configuring** | Set environment variables, SMTP, auth limits, CORS, storage | [`configuration.md`](configuration.md) |
 | 🚢 **Deploying** | Set up preprod/production, Cloudflare Tunnel, Nginx, systemd | [`deployment.md`](deployment.md) · [`ci-cd.md`](ci-cd.md) |
 | 🧑‍💻 **Developing** | Run tests, regenerate the OpenAPI contract, debug in VS Code | [`development.md`](development.md) |
+| 📱 **Mobile** | Build and run the Flutter client (Android/iOS) | [`../mobile/README.md`](../mobile/README.md) |
 | 🏗️ **Architecture** | Understand modules, SQLite schema, sync and frontend state | [`architecture.md`](architecture.md) |
 | 🔄 **Sync & rules** | Deep dive into sync protocol, conflicts, reminders and rule DSL | [`sync-and-rules.md`](sync-and-rules.md) |
 
@@ -31,6 +32,16 @@ flowchart TB
     SW -.-> Views
   end
 
+  subgraph Mobile["📱 Flutter · Android + iOS"]
+    MStore["KernoteStore port<br/>optimistic state + outbox"]
+    MSync["SyncService port"]
+    SQLite[("Drift/SQLite<br/>same stores + meta")]
+    Alerts["Local reminders<br/>scheduled on device"]
+    MStore <--> SQLite
+    MStore --> MSync
+    MStore --> Alerts
+  end
+
   subgraph Backend["🦀 Server · Rust + Axum"]
     API["REST + /api/sync"]
     Core["kernote-core<br/>validation · rule engine"]
@@ -45,6 +56,7 @@ flowchart TB
   end
 
   Sync <-->|"JSON + bearer token"| API
+  MSync <-->|"same contract"| API
 ```
 
 ## Documentation source map
@@ -52,7 +64,7 @@ flowchart TB
 | Area | Files |
 | :--- | :--- |
 | User guides (Wiki) | [`wiki/`](../wiki) in this repo · [GitHub Wiki](https://github.com/martinordovas/Kernote/wiki) |
-| Local setup & development | `getting-started.md`, `development.md`, [`web/README.md`](../web/README.md) |
+| Local setup & development | `getting-started.md`, `development.md`, [`web/README.md`](../web/README.md), [`mobile/README.md`](../mobile/README.md) |
 | Configuration & deployment | `configuration.md`, `deployment.md`, `ci-cd.md`, [`scripts/deploy-preprod.sh`](../scripts/deploy-preprod.sh) |
 | Technical reference | `architecture.md`, `sync-and-rules.md`, [`openapi.json`](../openapi.json) |
 | Agent/contributor rules | [`AGENTS.md`](../AGENTS.md), [`.agents/skills/`](../.agents/skills) |
