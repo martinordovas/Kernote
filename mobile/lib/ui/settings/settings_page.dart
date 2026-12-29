@@ -377,15 +377,19 @@ class _ServerSection extends StatefulWidget {
 }
 
 class _ServerSectionState extends State<_ServerSection> {
-  late final TextEditingController _controller;
+  final TextEditingController _controller = TextEditingController();
   bool _testing = false;
+  bool _loadedInitialUrl = false;
 
+  // InheritedWidget lookups (ServicesScope) are only legal from
+  // didChangeDependencies onward, never from initState.
   @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(
-      text: ServicesScope.of(context).apiConfig.serverUrl,
-    );
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_loadedInitialUrl) {
+      _loadedInitialUrl = true;
+      _controller.text = ServicesScope.of(context).apiConfig.serverUrl;
+    }
   }
 
   @override

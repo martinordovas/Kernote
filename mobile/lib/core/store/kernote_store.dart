@@ -805,8 +805,8 @@ class KernoteStore extends ChangeNotifier {
       rules[rule.id] = rule;
     }
     for (final notification in response.notifications) {
-      if (outbox.containsKey(
-          entityKey(syncEntityNotification, notification.id))) {
+      if (outbox
+          .containsKey(entityKey(syncEntityNotification, notification.id))) {
         continue;
       }
       notifications[notification.id] = notification;

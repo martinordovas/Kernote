@@ -40,6 +40,41 @@ class AppServices {
   final SyncService sync;
   final NotificationService notifications;
 
+  /// Build a fully in-memory service container for widget tests. The sync
+  /// loop is constructed but not started (no timers or platform channels).
+  factory AppServices.forTest({
+    ApiConfig? apiConfig,
+    KernoteDb? db,
+    SessionStorage? storage,
+  }) {
+    final config = apiConfig ?? ApiConfig.forTest('http://test.local');
+    final database = db ?? KernoteDb.inMemory();
+    final store = KernoteStore(db: database);
+    final sessionStorage = storage ?? MemorySessionStorage();
+    final dio = Dio(BaseOptions(baseUrl: config.apiBaseUrl));
+    final api = ApiClient(config: config, dio: dio);
+    final theme = ThemeController.forTest();
+    final auth = AuthService(
+      api: api,
+      store: store,
+      theme: theme,
+      storage: sessionStorage,
+    );
+    final sync = SyncService(api: api, store: store, auth: auth);
+    final notifications = NotificationService();
+    return AppServices._(
+      apiConfig: config,
+      db: database,
+      store: store,
+      sessionStorage: sessionStorage,
+      api: api,
+      theme: theme,
+      auth: auth,
+      sync: sync,
+      notifications: notifications,
+    );
+  }
+
   static const I18n i18n = I18n.en;
 
   static const _tokenKey = 'kernote.auth.token';
