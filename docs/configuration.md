@@ -36,6 +36,7 @@ The built-in SMTP client speaks **plain unauthenticated SMTP** for local Mailpit
 | Behavior | Details |
 | :--- | :--- |
 | Registration | Creates the account and emails a confirmation link. Delivery failure is logged, not fatal — resend from the account dialog. |
+| Email format | `multipart/alternative` with a branded HTML email (Kernote header, CTA button, fallback link, feature summary) and a plain-text fallback. |
 | Confirmation link | `${KERNOTE_PUBLIC_URL}/verify-email#token=...` — the token stays in the URL fragment (not sent to servers/logs); single-use, hashed in SQLite, expires after 24 hours. |
 | Unconfirmed accounts | Can still sign in; the account dialog shows pending status and a **Resend confirmation email** button. |
 | Legacy links | `?token=...` query links are still accepted by the page for compatibility, then stripped from the address bar. |

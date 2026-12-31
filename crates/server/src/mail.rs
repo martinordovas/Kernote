@@ -3,7 +3,9 @@
 //! Local development uses Mailpit (`compose.yaml`): plain SMTP on
 //! `127.0.0.1:1025` with a web inbox on `http://127.0.0.1:8026`. The built-in
 //! SMTP client intentionally supports only unauthenticated plain SMTP, which
-//! is what Mailpit (and a local relay) exposes.
+//! is what Mailpit (and a local relay) exposes. Verification emails are sent
+//! as `multipart/alternative` with a branded HTML version and a plain-text
+//! fallback.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -66,6 +68,7 @@ pub struct SentEmail {
     pub to: String,
     pub subject: String,
     pub body: String,
+    pub html_body: Option<String>,
 }
 
 #[derive(Clone)]
@@ -141,18 +144,35 @@ impl Mailer {
         // Token goes in the URL fragment: browsers never send fragments to
         // servers, so it stays out of Nginx/proxy access logs and Referer.
         let link = format!("{}/verify-email#token={token}", self.public_url);
-        let greeting = match name.map(str::trim).filter(|name| !name.is_empty()) {
+        let display_name = name.map(str::trim).filter(|name| !name.is_empty());
+        let greeting = match display_name {
             Some(name) => format!("Hi {name},"),
+            None => "Hi,".to_owned(),
+        };
+        let greeting_html = match display_name {
+            Some(name) => format!("Hi {},", escape_html(name)),
             None => "Hi,".to_owned(),
         };
         let subject = "Confirm your Kernote account";
         let body = format!(
-            "{greeting}\n\nWelcome to Kernote! Please confirm your email address by opening this link:\n\n{link}\n\nThis link expires in {expires_hours} hours. If you did not create a Kernote account, you can ignore this email.\n"
+            "{greeting}\n\nWelcome to Kernote! Confirm your email address to finish setting up your account:\n\n{link}\n\nThis link expires in {expires_hours} hours and can be used once. If you did not create a Kernote account, you can safely ignore this email.\n\nWhat you can do with Kernote:\n- Capture notes and checklists in one tap\n- Set exact reminders and repeating tasks\n- Automate labels, due dates and follow-ups with rules\n\n- Kernote\n"
         );
-        self.send_email(to, subject, &body).await
+        let html = verification_email_html(
+            &greeting_html,
+            &escape_html(&link),
+            expires_hours,
+            &escape_html(&self.public_url),
+        );
+        self.send_email(to, subject, &body, Some(&html)).await
     }
 
-    async fn send_email(&self, to: &str, subject: &str, body: &str) -> AppResult<()> {
+    async fn send_email(
+        &self,
+        to: &str,
+        subject: &str,
+        body: &str,
+        html_body: Option<&str>,
+    ) -> AppResult<()> {
         validate_header_value(to, "recipient")?;
         validate_header_value(subject, "subject")?;
         match &self.transport {
@@ -165,13 +185,14 @@ impl Mailer {
                     to: to.to_owned(),
                     subject: subject.to_owned(),
                     body: body.to_owned(),
+                    html_body: html_body.map(str::to_owned),
                 });
                 Ok(())
             }
             Transport::Smtp { host, port, from } => {
                 let envelope_from = extract_address(from)?;
                 let recipient = extract_address(to)?;
-                let message = build_message(from, to, subject, body, Utc::now())?;
+                let message = build_message(from, to, subject, body, html_body, Utc::now())?;
                 tokio::time::timeout(
                     SMTP_TIMEOUT,
                     smtp_send(host, *port, &envelope_from, &recipient, &message),
@@ -226,7 +247,8 @@ fn build_message(
     from: &str,
     to: &str,
     subject: &str,
-    body: &str,
+    text_body: &str,
+    html_body: Option<&str>,
     now: DateTime<Utc>,
 ) -> AppResult<String> {
     validate_header_value(from, "from")?;
@@ -245,9 +267,30 @@ fn build_message(
     message.push_str(&format!("Date: {}\r\n", now.to_rfc2822()));
     message.push_str(&format!("Message-ID: {message_id}\r\n"));
     message.push_str("MIME-Version: 1.0\r\n");
-    message.push_str("Content-Type: text/plain; charset=utf-8\r\n");
-    message.push_str("Content-Transfer-Encoding: 8bit\r\n");
-    message.push_str("\r\n");
+    if let Some(html_body) = html_body {
+        let boundary = format!("=_kernote_{}", uuid::Uuid::new_v4().simple());
+        message.push_str(&format!(
+            "Content-Type: multipart/alternative; boundary=\"{boundary}\"\r\n\r\n"
+        ));
+        append_mime_part(&mut message, &boundary, "text/plain", text_body);
+        append_mime_part(&mut message, &boundary, "text/html", html_body);
+        message.push_str(&format!("--{boundary}--\r\n"));
+    } else {
+        message.push_str("Content-Type: text/plain; charset=utf-8\r\n");
+        message.push_str("Content-Transfer-Encoding: 8bit\r\n\r\n");
+        append_dot_stuffed(&mut message, text_body);
+    }
+    Ok(message)
+}
+
+fn append_mime_part(message: &mut String, boundary: &str, content_type: &str, body: &str) {
+    message.push_str(&format!("--{boundary}\r\n"));
+    message.push_str(&format!("Content-Type: {content_type}; charset=utf-8\r\n"));
+    message.push_str("Content-Transfer-Encoding: 8bit\r\n\r\n");
+    append_dot_stuffed(message, body);
+}
+
+fn append_dot_stuffed(message: &mut String, body: &str) {
     let normalized = body.replace("\r\n", "\n").replace('\r', "\n");
     for line in normalized.lines() {
         if line.starts_with('.') {
@@ -256,7 +299,96 @@ fn build_message(
         message.push_str(line);
         message.push_str("\r\n");
     }
-    Ok(message)
+}
+
+fn escape_html(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+fn verification_email_html(
+    greeting_html: &str,
+    link_html: &str,
+    expires_hours: i64,
+    public_url_html: &str,
+) -> String {
+    let template = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Confirm your Kernote account</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f6f2;color:#191c19;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">Confirm your email address to activate your Kernote account.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f6f2;padding:32px 16px;">
+  <tr>
+    <td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background-color:#ffffff;border-radius:20px;overflow:hidden;">
+        <tr>
+          <td style="background-color:#006b52;padding:28px 32px;color:#ffffff;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td style="width:42px;height:42px;border-radius:12px;background-color:#9af5d2;color:#003829;font-size:22px;font-weight:800;text-align:center;vertical-align:middle;">K</td>
+                <td style="padding-left:12px;font-size:22px;font-weight:700;letter-spacing:-0.02em;">Kernote</td>
+              </tr>
+            </table>
+            <p style="margin:12px 0 0;font-size:14px;line-height:1.5;color:#d7f5e9;">Quick notes, tasks, reminders &amp; automations — synced when you want.</p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:32px;">
+            <h1 style="margin:0 0 12px;font-size:24px;line-height:1.25;color:#191c19;font-weight:700;">Confirm your email</h1>
+            <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#414942;">__GREETING__</p>
+            <p style="margin:0 0 24px;font-size:15px;line-height:1.65;color:#414942;">Welcome to Kernote! Confirm your email address to finish setting up your account and keep your notes, reminders and rules in sync across devices.</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;">
+              <tr>
+                <td style="border-radius:12px;background-color:#006b52;">
+                  <a href="__LINK__" style="display:inline-block;padding:14px 28px;color:#ffffff;font-size:15px;font-weight:700;text-decoration:none;border-radius:12px;">Confirm email address</a>
+                </td>
+              </tr>
+            </table>
+            <p style="margin:0 0 24px;font-size:13px;line-height:1.6;color:#717970;">Button not working? Copy and paste this link into your browser:<br><a href="__LINK__" style="color:#006b52;word-break:break-all;text-decoration:underline;">__LINK__</a></p>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f6f2;border-radius:12px;margin:0 0 24px;">
+              <tr>
+                <td style="padding:16px 18px;font-size:13px;line-height:1.65;color:#414942;">
+                  <strong style="color:#191c19;">What you can do with Kernote</strong><br>
+                  • Capture notes and checklists in one tap<br>
+                  • Set exact reminders and repeating tasks<br>
+                  • Automate labels, due dates and follow-ups with rules
+                </td>
+              </tr>
+            </table>
+            <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#717970;">This link expires in __EXPIRES__ hours and can be used once. If you did not create a Kernote account, you can safely ignore this email.</p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:18px 32px;background-color:#edf1eb;color:#717970;font-size:12px;line-height:1.6;text-align:center;">
+            Sent by Kernote · <a href="__PUBLIC_URL__" style="color:#006b52;text-decoration:underline;">__PUBLIC_URL__</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>"#;
+    template
+        .replace("__EXPIRES__", &expires_hours.to_string())
+        .replace("__LINK__", link_html)
+        .replace("__PUBLIC_URL__", public_url_html)
+        .replace("__GREETING__", greeting_html)
 }
 
 fn smtp_io(error: std::io::Error) -> AppError {
@@ -362,6 +494,7 @@ mod tests {
             "user@example.com",
             "Confirm your Kernote account",
             "First line\n.hidden\nLast line",
+            None,
             DateTime::from_timestamp(0, 0).unwrap(),
         )
         .unwrap();
@@ -369,6 +502,36 @@ mod tests {
         assert!(message.contains("To: user@example.com\r\n"));
         assert!(message.contains("Subject: Confirm your Kernote account\r\n"));
         assert!(message.contains("\r\n\r\nFirst line\r\n..hidden\r\nLast line\r\n"));
+    }
+
+    #[tokio::test]
+    async fn verification_email_contains_branded_html_and_escaped_greeting() {
+        let mailer = Mailer::memory();
+        mailer
+            .send_verification(
+                "user@example.com",
+                Some("Ada <Admin> & \"Bob\""),
+                "abc123",
+                24,
+            )
+            .await
+            .unwrap();
+        let sent = mailer.sent_messages().pop().expect("verification email");
+        assert_eq!(sent.to, "user@example.com");
+        assert_eq!(sent.subject, "Confirm your Kernote account");
+        assert!(sent
+            .body
+            .contains("http://localhost:4300/verify-email#token=abc123"));
+        assert!(sent.body.contains("This link expires in 24 hours"));
+        assert!(sent.body.contains("What you can do with Kernote"));
+
+        let html = sent.html_body.expect("HTML alternative");
+        assert!(html.contains("Confirm email address"));
+        assert!(html.contains("http://localhost:4300/verify-email#token=abc123"));
+        assert!(html.contains("Hi Ada &lt;Admin&gt; &amp; &quot;Bob&quot;,"));
+        assert!(!html.contains("Ada <Admin>"));
+        assert!(html.contains("This link expires in 24 hours"));
+        assert!(html.contains("background-color:#006b52"));
     }
 
     #[test]
@@ -445,6 +608,10 @@ mod tests {
         assert!(transcript.contains("MAIL FROM:<no-reply@kernote.local>\r\n"));
         assert!(transcript.contains("RCPT TO:<user@example.com>\r\n"));
         assert!(transcript.contains("Subject: Confirm your Kernote account\r\n"));
+        assert!(transcript.contains("Content-Type: multipart/alternative; boundary=\"=_kernote_"));
+        assert!(transcript.contains("Content-Type: text/plain; charset=utf-8\r\n"));
+        assert!(transcript.contains("Content-Type: text/html; charset=utf-8\r\n"));
+        assert!(transcript.contains("Confirm email address"));
         assert!(transcript.contains("Hi Ada,"));
         assert!(transcript.contains("http://localhost:4300/verify-email#token=abc123"));
         assert!(!transcript.contains("verify-email?token="));
