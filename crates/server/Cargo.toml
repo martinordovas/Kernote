@@ -24,7 +24,7 @@ kernote-core = { path = "../core" }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10.9"
+sha2 = "0.11.3"
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
